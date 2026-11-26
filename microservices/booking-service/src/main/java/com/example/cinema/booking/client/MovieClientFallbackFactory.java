@@ -3,7 +3,9 @@ package com.example.cinema.booking.client;
 import org.springframework.cloud.openfeign.FallbackFactory;
 import org.springframework.stereotype.Component;
 
-/** Runs when the call to movie-service fails or the circuit is open. It never invents data: it throws a clear error. */
+/**
+ * Runs when the call to movie-service fails or the circuit is open. It never invents data: it throws a clear error.
+ */
 @Component
 public class MovieClientFallbackFactory implements FallbackFactory<MovieClient> {
 
@@ -12,6 +14,8 @@ public class MovieClientFallbackFactory implements FallbackFactory<MovieClient> 
     @Override
     public MovieClient create(Throwable cause) {
         return new MovieClient() {
+
+
             @Override
             public MovieDto getMovie(Long id, String requestId) {
                 throw Failures.translate(cause, "movie-service", CODE);
