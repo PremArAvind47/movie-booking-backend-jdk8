@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 mkdir -p logs-local
 
 start() {   # $1 = module name, $2 = its port
-  nohup java -jar "$1/target/$1-0.0.1-SNAPSHOT.jar" > "logs-local/$1.log" 2>&1 &
+  nohup java ${3:-} -jar "$1/target/$1-0.0.1-SNAPSHOT.jar" > "logs-local/$1.log" 2>&1 &
   echo $! > "logs-local/$1.pid"
   echo -n "starting $1 "
   for _ in $(seq 1 60); do
@@ -21,6 +21,7 @@ start config-server 8888
 start discovery-server 8761
 start movie-service 8081
 start payment-service 8083
-start booking-service 8082
+# optional: BOOKING_JAVA_OPTS="-javaagent:/path/glowroot.jar" bash scripts/run-local.sh  (Glowroot only on booking-service)
+start booking-service 8082 "${BOOKING_JAVA_OPTS:-}"
 start api-gateway 8080
 echo "All started. Wait about 10 seconds so the services appear in Eureka, then run: scripts/smoke-test.sh"
