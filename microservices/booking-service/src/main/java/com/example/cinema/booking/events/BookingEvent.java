@@ -10,13 +10,14 @@ import java.util.UUID;
  * Only ADD fields later, never rename or remove one, or old readers break.
  */
 public record BookingEvent(String eventId, String type, String bookingId, Long movieId, String movieTitle,
-                           int seats, int amount, Instant occurredAt) {
+                           int seats, int amount, Instant occurredAt, String customerId) {
 
     public static final String CONFIRMED = "BOOKING_CONFIRMED";
 
     /** eventId lets a reader notice the same message twice (Kafka can deliver a message more than once). */
-    public static BookingEvent confirmed(String bookingId, Long movieId, String movieTitle, int seats, int amount) {
+    public static BookingEvent confirmed(String bookingId, Long movieId, String movieTitle, int seats, int amount,
+                                         String customerId) {
         return new BookingEvent(UUID.randomUUID().toString(), CONFIRMED, bookingId, movieId, movieTitle,
-                seats, amount, Instant.now());
+                seats, amount, Instant.now(), customerId);
     }
 }

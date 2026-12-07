@@ -1,6 +1,6 @@
-# Cinema microservices (Block 2: steps 9 to 15, production style)
+# Cinema microservices (Block 2: steps 9 to 15 and 24, production style)
 
-A small but production-shaped Spring Cloud system: 4 business services, 3 platform services, and Kafka (the message box).
+A small but production-shaped Spring Cloud system: 5 business services (incl. login), 3 platform services, and Kafka (the message box).
 **No database and no AI on purpose**: the data is hardcoded and kept in memory, so you can study
 the microservice parts only. It lives next to the AI app of this repo but is a **separate project**
 (own `pom.xml`, Spring Boot 4.0.9 + Spring Cloud 2025.1.4, Java 21).
@@ -37,10 +37,11 @@ the microservice parts only. It lives next to the AI app of this repo but is a *
 |---|---|---|
 | `config-server` | 8888 | keeps the settings of all services (`config-repo/`) |
 | `discovery-server` | 8761 | Eureka: the phone book (services register, others look them up by name) |
-| `api-gateway` | 8080 | the only front door; adds the request id; routes `/api/v1/movies/**` and `/api/v1/bookings/**` |
+| `api-gateway` | 8080 | the only front door; adds the request id; routes `/api/v1/movies/**`, `/api/v1/bookings/**`, `/api/v1/auth/**`; checks the login token for bookings |
 | `movie-service` | 8081 | movies, free seats, reserve / release seats |
 | `booking-service` | 8082 | creates bookings: calls movie-service and payment-service with OpenFeign |
 | `payment-service` | 8083 | approves or declines a payment (hardcoded rule) |
+| `auth-service` | 8085 | login: `POST /api/v1/auth/login` gives a signed token (JWT). Demo users: `user`/`user123` and `ravi`/`ravi123` (USER), `admin`/`admin123` (ADMIN) |
 | `notification-service` | 8084 | reads "booking confirmed" messages from Kafka and "sends" the notification (a log line). Has no API, nobody calls it |
 | Kafka (`apache/kafka`) | 9092 | the message box: topic `booking-events` (3 partitions). Not a Spring app; runs in Docker |
 | `platform-starter` | (library) | shared code: request id filter, one error format. No business logic |
@@ -76,7 +77,7 @@ cd microservices/kafka
 docker compose up -d
 cd ..
 mvn package -DskipTests
-./scripts/run-local.sh        # starts the 7 apps in the right order
+./scripts/run-local.sh        # starts the 8 apps in the right order
 ./scripts/smoke-test.sh       # 12 end-to-end checks through the gateway
 ./scripts/stop-local.sh
 ```
@@ -84,10 +85,14 @@ mvn package -DskipTests
 ## Things to try
 
 ```
-curl localhost:8080/api/v1/movies
-curl -H "Content-Type: application/json" -d '{"movieId":2,"seats":2}' localhost:8080/api/v1/bookings
-curl localhost:8080/api/v1/bookings
+curl localhost:8080/api/v1/movies                       # public, no login needed
+# login first, keep the token (admin sees everything, user only own bookings)
+TOKEN=$(curl -s -H "Content-Type: application/json" -d '{"username":"user","password":"user123"}' localhost:8080/api/v1/auth/login | sed 's/.*"token":"\([^"]*\)".*/\1/')
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"movieId":2,"seats":2}' localhost:8080/api/v1/bookings
+curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/bookings   # 403: only ADMIN lists all bookings
 ```
+
+**Security (step 24).** No token = 401; a fake, changed or expired token = 401; a USER who lists all bookings or reads another user's booking = 403; ADMIN may do both. `scripts/smoke-test.sh` checks all of it. Try the same on booking-service directly (`localhost:8082`): it checks the token again.
 
 1. **Payment declined, seats come back.** Book 5 seats of Dune (`"movieId":3,"seats":5`): HTTP 402. Check `GET /api/v1/movies/3`: still 120 free seats.
 2. **A service dies.** Stop payment-service (`docker compose stop payment-service`). Book: HTTP 503 `PAYMENT_SERVICE_UNAVAILABLE`, and the seats are released. After a few failures the **circuit opens** and answers fail in about 25 ms (no waiting). Start it again: bookings work again by themselves.
@@ -120,7 +125,9 @@ curl localhost:8080/api/v1/bookings
 | A reader that is safe to repeat (Kafka can deliver twice) | `BookingEventListener`: remembers the last 1000 `eventId`s |
 | A broken message does not block the topic | `BookingEventListener`: logs `SKIPPED unreadable message` and goes on |
 | Request id also across Kafka | sender puts it in a message header, reader puts it in the log context |
-| Fast tests of the logic, no network, no broker | `*Test.java` (36 tests) |
+| Login, token check, roles | `auth-service` (`SecurityConfig`, `TokenService`), `api-gateway/SecurityConfig` (checks the token), `booking-service/SecurityConfig` (checks it again + roles) |
+| Who booked: customer id in the booking and in the Kafka message | `BookingController` reads the token, `BookingService.book(request, customerId)`, `BookingEvent.customerId` |
+| Fast tests of the logic, no network, no broker | `*Test.java` (42 tests) |
 
 ## Demo settings you must change for production
 
@@ -130,7 +137,8 @@ curl localhost:8080/api/v1/bookings
 
 ## What is NOT here (on purpose) and what a real company adds
 
-- **Security**: no login. Real systems add authentication and authorization at the gateway (JWT / OAuth2) and between services. That is Block 2 step 24 (Spring Security). The Config Server and Eureka must also be protected.
+- **Security, what is done (Block 2 step 24):** login with a signed JWT (HS256, 15 minutes), checked at the gateway AND again in booking-service, roles USER / ADMIN, a USER sees only their own booking, passwords stored as BCrypt hashes, same error JSON for 401/403, no cookies so CSRF is switched off on purpose.
+- **Security, what is NOT done (honest):** the signing secret is one shared string in `config-repo/application.properties` (anyone who knows it can forge a token: I tested that a token made with the dev secret is accepted; a real system uses a key pair, where only the login service holds the private key, or a vault); two demo users in memory (no database, no password rules, no lock after many wrong passwords, no refresh token, no logout/revoke); movie-service, payment-service and the internal calls between services are still open (no token, they rely on 'not reachable from outside'); Config Server, Eureka and Actuator (`/actuator/**`, including `refresh`) are open; no HTTPS; no rate limit on login (needs Redis); `GET /api/v1/movies` is public on purpose.
 - **Databases**: each service gets its own database. Data here is in memory and is lost on restart.
 - **Redis** for caching and rate limiting (Block 2 step 15, Redis part skipped for now).
 - **Kafka, what a real company adds:** the **outbox** pattern (save the booking and the message in ONE database transaction, then send; today a crash right after saving loses the message); a **dead letter topic** (a broken message is only logged and skipped now); a **database** for the "already seen" ids (they are lost on restart); 3 or more brokers with replication (here one broker, one copy); a **schema** for the message (here plain JSON, and the two services keep their own copy of the record); security (no login, no TLS); monitoring of the consumer **lag** (a Grafana panel is not added).
@@ -140,8 +148,9 @@ curl localhost:8080/api/v1/bookings
 
 ## Honest status
 
-- Checked as plain Java processes: all 36 unit tests, the 12 smoke checks, the outage demos and the live settings change.
+- Checked as plain Java processes: all 42 unit tests, the 22 smoke checks (12 old + 10 for login and roles), the outage demos and the live settings change.
 - Kafka part: tested against a **real Kafka 4.1.2 broker** (started from the Apache download, same listener settings as the compose files, auto-create off) with all 7 apps: bookings arrive as notifications, the request id crosses Kafka, a stopped reader catches up, Kafka down does not fail bookings (2 s slower), a repeated and a broken message are skipped. **Not tested:** the `apache/kafka` Docker image itself (no Docker engine there): if `docker compose up` shows a Kafka problem, look at the `kafka` service environment first.
 - Found while testing: a reader that starts BEFORE its topic exists made the broker create the topic with 1 partition, and the reader did not see the 3 partitions for up to 5 minutes (messages in partition 2 were not read). Fix: both services declare the topic (`KafkaTopicConfig`), and the broker has auto-create off.
+- Security part: tested with a real run of all 8 apps and a real Kafka broker: login, 401 for no / fake / changed / expired / wrong-issuer / wrong-secret token, 403 for wrong role and for another user's booking, direct call to booking-service without token = 401, the notification log shows the customer (`NOTIFICATION to user: ...`). Found while testing: Spring Security 7 adds an authority `FACTOR_PASSWORD` to a logged-in user; it first leaked into the token's `roles`, now only `ROLE_*` authorities go in (unit test added). Not tested in a browser or in Docker (`auth-service` was added to `docker-compose.yml`, only `docker compose config` was run).
 - `Dockerfile` and `docker-compose.yml` were checked for syntax (`docker compose config`) but **not started** where this was written (no Docker engine there). If `docker compose up --build` shows a problem, that is the first place to look.
 - I do not know the internal systems of large companies. This follows widely used industry patterns.

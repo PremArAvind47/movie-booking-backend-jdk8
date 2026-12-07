@@ -35,9 +35,9 @@ public class BookingEventPublisher {
     }
 
     public void bookingConfirmed(String bookingId, Long movieId, String movieTitle, int seats, int amount,
-                                 String requestId) {
+                                 String customerId, String requestId) {
         try {
-            BookingEvent event = BookingEvent.confirmed(bookingId, movieId, movieTitle, seats, amount);
+            BookingEvent event = BookingEvent.confirmed(bookingId, movieId, movieTitle, seats, amount, customerId);
             // key = booking id: messages with the same key always go to the same partition (kept in order)
             ProducerRecord<String, String> record = new ProducerRecord<>(topic, bookingId, mapper.writeValueAsString(event));
             // the request id travels with the message, so the logs of both services can be joined

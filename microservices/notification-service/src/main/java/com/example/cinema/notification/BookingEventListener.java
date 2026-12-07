@@ -70,8 +70,8 @@ public class BookingEventListener {
             log.info("SKIPPED repeated event {} (booking {})", event.eventId(), event.bookingId());
             return;
         }
-        log.info("NOTIFICATION to customer: booking {} confirmed, {} x {} seat(s), amount {} (partition={} offset={})",
-                event.bookingId(), event.movieTitle(), event.seats(), event.amount(), record.partition(), record.offset());
+        log.info("NOTIFICATION to {}: booking {} confirmed, {} x {} seat(s), amount {} (partition={} offset={})",
+                event.customerId() == null ? "customer" : event.customerId(), event.bookingId(), event.movieTitle(), event.seats(), event.amount(), record.partition(), record.offset());
     }
 
     private synchronized boolean isRepeat(String eventId) {

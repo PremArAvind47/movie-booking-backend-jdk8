@@ -7,5 +7,5 @@ import java.time.Instant;
  * services do not share Java classes. Fields we do not know yet are ignored when reading.
  */
 public record BookingEvent(String eventId, String type, String bookingId, Long movieId, String movieTitle,
-                           int seats, int amount, Instant occurredAt) {
+                           int seats, int amount, Instant occurredAt, String customerId) {
 }

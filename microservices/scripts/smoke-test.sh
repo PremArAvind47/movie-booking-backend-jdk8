@@ -6,9 +6,12 @@ BASE="${1:-http://localhost:8080}"
 PASS=0
 FAIL=0
 
+TOKEN=""   # the login token; when it is set, call() sends it as  Authorization: Bearer <token>
+
 # call METHOD URL [BODY] [HEADER]   -> sets STATUS and BODY
 call() {
   local args=(-s -w $'\n%{http_code}' -X "$1")
+  [ -n "$TOKEN" ] && args+=(-H "Authorization: Bearer $TOKEN")
   [ -n "${3:-}" ] && args+=(-H "Content-Type: application/json" -d "$3")
   [ -n "${4:-}" ] && args+=(-H "$4")
   local resp
@@ -26,6 +29,14 @@ expect() {
   fi
 }
 
+# login USER PASSWORD   -> sets TOKEN (empty if the login failed)
+login() {
+  local saved="$TOKEN"; TOKEN=""
+  call POST /api/v1/auth/login "{\"username\":\"$1\",\"password\":\"$2\"}"
+  TOKEN=$(echo "$BODY" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  [ "$STATUS" = "200" ] || TOKEN="$saved"
+}
+
 free_seats() { call GET "/api/v1/movies/$1"; echo "$BODY" | sed -n 's/.*"freeSeats":\([0-9]*\).*/\1/p'; }
 
 echo "Smoke test against $BASE"
@@ -35,17 +46,34 @@ echo -n "waiting for the system to be ready "
 READY=no
 for _ in $(seq 1 30); do
   A=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/api/v1/movies")
-  B=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/api/v1/bookings")
+  B=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" \
+        -d '{"username":"user","password":"user123"}' "$BASE/api/v1/auth/login")
   if [ "$A" = "200" ] && [ "$B" = "200" ]; then READY=yes; break; fi
   echo -n "."; sleep 2
 done
 if [ "$READY" != yes ]; then echo " NOT READY after 60 s. Are the services running?"; exit 2; fi
 echo " ready"
 
-call GET /api/v1/movies;                                             expect "list the movies" 200 '"title":"Batman"'
+call GET /api/v1/movies;                                             expect "movies are public (no token needed)" 200 '"title":"Batman"'
+
+# ---- security: who are you, and what may you do ----
+call GET /api/v1/bookings;                                           expect "bookings without a token give 401" 401 UNAUTHORIZED
+TOKEN="not-a-real-token"; call GET /api/v1/bookings;                 expect "a fake token gives 401" 401 UNAUTHORIZED; TOKEN=""
+call POST /api/v1/auth/login '{"username":"user","password":"wrong"}'; expect "wrong password gives 401" 401 INVALID_CREDENTIALS
+call POST /api/v1/auth/login '{"username":"nobody","password":"x"}'; expect "unknown user gives the same 401" 401 INVALID_CREDENTIALS
+login user user123;                                                  [ -n "$TOKEN" ] && { PASS=$((PASS + 1)); echo "  PASS  login as user gives a token"; } || { FAIL=$((FAIL + 1)); echo "  FAIL  login as user"; }
+USER_TOKEN="$TOKEN"
+call GET /api/v1/bookings;                                           expect "a USER cannot list all bookings (403)" 403 FORBIDDEN
 call POST /api/v1/bookings '{"movieId":1,"seats":1}';                expect "book 1 seat of Avengers" 201 '"status":"CONFIRMED"'
 ID=$(echo "$BODY" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 call GET "/api/v1/bookings/$ID";                                     expect "read the booking back" 200 "$ID"
+echo "$BODY" | grep -q '"customerId":"user"' && { PASS=$((PASS + 1)); echo "  PASS  the booking remembers who booked it (customerId = user)"; } || { FAIL=$((FAIL + 1)); echo "  FAIL  customerId missing: $BODY"; }
+login ravi ravi123
+call GET "/api/v1/bookings/$ID";                                     expect "another USER cannot read it (403)" 403 NOT_YOUR_BOOKING
+login admin admin123
+call GET "/api/v1/bookings/$ID";                                     expect "an ADMIN can read any booking" 200 "$ID"
+call GET /api/v1/bookings;                                           expect "an ADMIN can list all bookings" 200 "$ID"
+TOKEN="$USER_TOKEN"
 
 BEFORE=$(free_seats 3)
 call POST /api/v1/bookings '{"movieId":3,"seats":5}';                expect "payment declined (5 x 300 = 1500, the limit is 1000)" 402 PAYMENT_DECLINED

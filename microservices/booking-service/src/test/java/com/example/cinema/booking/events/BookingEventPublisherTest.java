@@ -38,7 +38,7 @@ class BookingEventPublisherTest {
     @SuppressWarnings("unchecked")
     private ProducerRecord<String, String> sendAndCapture() {
         when(kafka.send(any(ProducerRecord.class))).thenReturn(new CompletableFuture<>());
-        publisher.bookingConfirmed("b-1", 2L, "Batman", 2, 400, "req-123");
+        publisher.bookingConfirmed("b-1", 2L, "Batman", 2, 400, "ann", "req-123");
         ArgumentCaptor<ProducerRecord<String, String>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
         verify(kafka).send(captor.capture());
         return captor.getValue();
@@ -78,7 +78,7 @@ class BookingEventPublisherTest {
     void kafkaErrorLaterNeverBreaksTheBooking() {
         when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.failedFuture(new RuntimeException("broker down")));
 
-        assertDoesNotThrow(() -> publisher.bookingConfirmed("b-1", 2L, "Batman", 2, 400, "req-123"));
+        assertDoesNotThrow(() -> publisher.bookingConfirmed("b-1", 2L, "Batman", 2, 400, "ann", "req-123"));
     }
 
     @SuppressWarnings("unchecked")
@@ -86,6 +86,6 @@ class BookingEventPublisherTest {
     void kafkaErrorRightAwayNeverBreaksTheBooking() {
         when(kafka.send(any(ProducerRecord.class))).thenThrow(new IllegalStateException("cannot reach the broker"));
 
-        assertDoesNotThrow(() -> publisher.bookingConfirmed("b-1", 2L, "Batman", 2, 400, "req-123"));
+        assertDoesNotThrow(() -> publisher.bookingConfirmed("b-1", 2L, "Batman", 2, 400, "ann", "req-123"));
     }
 }
