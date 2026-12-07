@@ -1,6 +1,6 @@
-# Cinema microservices (Block 2: steps 9 to 13, production style)
+# Cinema microservices (Block 2: steps 9 to 15, production style)
 
-A small but production-shaped Spring Cloud system: 3 business services, 3 platform services.
+A small but production-shaped Spring Cloud system: 4 business services, 3 platform services, and Kafka (the message box).
 **No database and no AI on purpose**: the data is hardcoded and kept in memory, so you can study
 the microservice parts only. It lives next to the AI app of this repo but is a **separate project**
 (own `pom.xml`, Spring Boot 4.0.9 + Spring Cloud 2025.1.4, Java 21).
@@ -28,6 +28,9 @@ the microservice parts only. It lives next to the AI app of this repo but is a *
               | config-server  |  gives every service its settings from config-repo/
               |   :8888        |
               +----------------+
+
+   booking-service ---- message "booking confirmed" ----> [ Kafka :9092, topic booking-events ] ----> notification-service :8084
+   (sends and goes on, does not wait for anyone)           (keeps the messages)                       (reads when it is ready)
 ```
 
 | App | Port | Job |
@@ -38,6 +41,8 @@ the microservice parts only. It lives next to the AI app of this repo but is a *
 | `movie-service` | 8081 | movies, free seats, reserve / release seats |
 | `booking-service` | 8082 | creates bookings: calls movie-service and payment-service with OpenFeign |
 | `payment-service` | 8083 | approves or declines a payment (hardcoded rule) |
+| `notification-service` | 8084 | reads "booking confirmed" messages from Kafka and "sends" the notification (a log line). Has no API, nobody calls it |
+| Kafka (`apache/kafka`) | 9092 | the message box: topic `booking-events` (3 partitions). Not a Spring app; runs in Docker |
 | `platform-starter` | (library) | shared code: request id filter, one error format. No business logic |
 
 ## How a booking works (orchestration)
@@ -49,6 +54,7 @@ the microservice parts only. It lives next to the AI app of this repo but is a *
 3. charge the payment (payment-service)
 4. if the payment is **declined** or payment-service is **down**: **release the seats** (the "undo", called compensation)
 5. save the booking: `CONFIRMED`, `PAYMENT_DECLINED`, `FAILED`, or `NEEDS_ATTENTION` (even the undo failed)
+6. if `CONFIRMED`: put a `BOOKING_CONFIRMED` message in Kafka (fire and forget). notification-service reads it later. If Kafka is down, the booking still works (the message is lost and logged)
 
 Hardcoded rules to play with: Avengers 250, Batman 200, Dune 300 rupees per seat. Free seats: 42, 7, 120.
 A payment above 1000 rupees is declined (for example 5 seats of Dune = 1500).
@@ -63,11 +69,14 @@ docker compose up --build
 The gateway is at http://localhost:8080 (set `GATEWAY_PORT=9090` first if port 8080 is used by the AI app).
 Eureka dashboard: http://localhost:8761.
 
-**Without Docker** (needs Java 21 and Maven; on Windows use Git Bash for the scripts):
+**Without Docker for the apps** (needs Java 21 and Maven; on Windows use Git Bash for the scripts).
+Kafka itself still runs in Docker; start it first (about 20 seconds) in its own folder:
 ```
-cd microservices
+cd microservices/kafka
+docker compose up -d
+cd ..
 mvn package -DskipTests
-./scripts/run-local.sh        # starts the 6 apps in the right order
+./scripts/run-local.sh        # starts the 7 apps in the right order
 ./scripts/smoke-test.sh       # 12 end-to-end checks through the gateway
 ./scripts/stop-local.sh
 ```
@@ -86,6 +95,10 @@ curl localhost:8080/api/v1/bookings
 4. **Change a setting without a restart.** Edit `config-repo/booking-service.properties` (`booking.max-seats-per-booking=2`), then `curl -X POST <booking-service>:8082/actuator/refresh` (with Docker the business services are not published; use `docker compose exec booking-service wget -qO- --post-data= http://localhost:8082/actuator/refresh`). Booking 3 seats now gives `TOO_MANY_SEATS`.
 5. **Follow one request through all services.** `curl -H "X-Request-Id: my-test-1" ...` then search the logs: `docker compose logs | grep my-test-1` shows the same id in gateway, booking, movie and payment.
 6. **Internal APIs are hidden.** `GET /api/v1/reservations/x` and `POST /api/v1/payments` at the gateway: 404 `ROUTE_NOT_FOUND`.
+7. **See the messages.** Book once, then look at `logs-local/notification-service.log` (or `docker compose logs notification-service`): `NOTIFICATION to customer: booking ... confirmed`, with the same request id as the booking. The message comes out of Kafka, not from a direct call.
+8. **The reader is down, the message waits.** Stop notification-service, make 3 bookings (they still work, about 50 ms), start it again: it reads exactly those 3 messages. (With the Java-process way: stop it with `kill`, start it with `java -jar notification-service/target/notification-service-0.0.1-SNAPSHOT.jar`.)
+9. **Kafka is down.** Stop Kafka. Bookings still give 201 but each is about 2 s slower (the sender waits up to `max.block.ms=2000` for the broker), and the log shows `EVENT NOT SENT`. Those messages are lost. Start Kafka: the next booking is sent and read.
+10. **Order.** Messages with the same key (the booking id) go to the same partition and keep their order. Messages in different partitions can arrive in a different order (you will see this when you make several bookings quickly).
 
 ## What is "production style" here, and where to find it
 
@@ -103,7 +116,11 @@ curl localhost:8080/api/v1/bookings
 | Health checks, graceful shutdown | Actuator `/actuator/health/readiness`, `server.shutdown: graceful`, Docker `healthcheck` and start order |
 | Small container, not root, memory aware | `Dockerfile` |
 | Versioned URLs `/api/v1/...`, validation, no stack trace to the client | controllers, `platform-starter` |
-| Fast tests of the logic, no network | `*Test.java` (25 tests) |
+| Messages between services (event, fire and forget) | `BookingEventPublisher` (sender), `BookingEventListener` (reader), `KafkaTopicConfig` in both services, the `spring.kafka.*` keys in `config-repo/booking-service.properties` and `notification-service.properties` |
+| A reader that is safe to repeat (Kafka can deliver twice) | `BookingEventListener`: remembers the last 1000 `eventId`s |
+| A broken message does not block the topic | `BookingEventListener`: logs `SKIPPED unreadable message` and goes on |
+| Request id also across Kafka | sender puts it in a message header, reader puts it in the log context |
+| Fast tests of the logic, no network, no broker | `*Test.java` (36 tests) |
 
 ## Demo settings you must change for production
 
@@ -115,13 +132,16 @@ curl localhost:8080/api/v1/bookings
 
 - **Security**: no login. Real systems add authentication and authorization at the gateway (JWT / OAuth2) and between services. That is Block 2 step 24 (Spring Security). The Config Server and Eureka must also be protected.
 - **Databases**: each service gets its own database. Data here is in memory and is lost on restart.
-- **Messaging** (Kafka) for choreography and events, **Redis** for caching and rate limiting (Block 2 step 15).
+- **Redis** for caching and rate limiting (Block 2 step 15, Redis part skipped for now).
+- **Kafka, what a real company adds:** the **outbox** pattern (save the booking and the message in ONE database transaction, then send; today a crash right after saving loses the message); a **dead letter topic** (a broken message is only logged and skipped now); a **database** for the "already seen" ids (they are lost on restart); 3 or more brokers with replication (here one broker, one copy); a **schema** for the message (here plain JSON, and the two services keep their own copy of the record); security (no login, no TLS); monitoring of the consumer **lag** (a Grafana panel is not added).
 - **Metrics and tracing dashboards** (Prometheus, Grafana, distributed tracing): Block 2 step 18.
 - **Kubernetes**: on Kubernetes many companies use its own Services and ConfigMaps instead of Eureka and Config Server. This project uses Spring Cloud on purpose, to learn those parts.
 - Several copies of each service, a shared library repository, contract tests, a CI pipeline for these modules.
 
 ## Honest status
 
-- Checked as plain Java processes: all 25 unit tests, the 12 smoke checks, the outage demos and the live settings change.
+- Checked as plain Java processes: all 36 unit tests, the 12 smoke checks, the outage demos and the live settings change.
+- Kafka part: tested against a **real Kafka 4.1.2 broker** (started from the Apache download, same listener settings as the compose files, auto-create off) with all 7 apps: bookings arrive as notifications, the request id crosses Kafka, a stopped reader catches up, Kafka down does not fail bookings (2 s slower), a repeated and a broken message are skipped. **Not tested:** the `apache/kafka` Docker image itself (no Docker engine there): if `docker compose up` shows a Kafka problem, look at the `kafka` service environment first.
+- Found while testing: a reader that starts BEFORE its topic exists made the broker create the topic with 1 partition, and the reader did not see the 3 partitions for up to 5 minutes (messages in partition 2 were not read). Fix: both services declare the topic (`KafkaTopicConfig`), and the broker has auto-create off.
 - `Dockerfile` and `docker-compose.yml` were checked for syntax (`docker compose config`) but **not started** where this was written (no Docker engine there). If `docker compose up --build` shows a problem, that is the first place to look.
 - I do not know the internal systems of large companies. This follows widely used industry patterns.

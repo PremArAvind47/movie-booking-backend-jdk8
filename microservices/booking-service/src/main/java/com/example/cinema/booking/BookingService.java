@@ -6,6 +6,7 @@ import com.example.cinema.booking.client.PaymentClient;
 import com.example.cinema.booking.client.PaymentRequest;
 import com.example.cinema.booking.client.PaymentResult;
 import com.example.cinema.booking.client.ReserveRequest;
+import com.example.cinema.booking.events.BookingEventPublisher;
 import com.example.cinema.platform.ApiException;
 import com.example.cinema.platform.RequestIdFilter;
 import org.slf4j.Logger;
@@ -27,6 +28,7 @@ import java.util.UUID;
  *   2. reserve the seats                undo = release the seats
  *   3. charge the payment               if declined or not available: release the seats (compensation)
  *   4. save the booking as CONFIRMED
+ *   5. tell the others through Kafka (fire and forget, never fails the booking)
  */
 @Service
 public class BookingService {
@@ -37,13 +39,15 @@ public class BookingService {
     private final PaymentClient paymentClient;
     private final BookingRepository repository;
     private final BookingRules rules;
+    private final BookingEventPublisher events;
 
     public BookingService(MovieClient movieClient, PaymentClient paymentClient,
-                          BookingRepository repository, BookingRules rules) {
+                          BookingRepository repository, BookingRules rules, BookingEventPublisher events) {
         this.movieClient = movieClient;
         this.paymentClient = paymentClient;
         this.repository = repository;
         this.rules = rules;
+        this.events = events;
     }
 
     public Booking book(CreateBookingRequest request) {
@@ -83,6 +87,9 @@ public class BookingService {
         Booking confirmed = booking.withStatus(BookingStatus.CONFIRMED, "Paid, payment id " + payment.paymentId());
         repository.save(confirmed);
         log.info("Booking {} confirmed: {} x {} = {}", bookingId, movie.title(), request.seats(), amount);
+
+        // 5. a message for the others (notification-service reads it). It never fails the booking.
+        events.bookingConfirmed(bookingId, movie.id(), movie.title(), request.seats(), amount, requestId);
         return confirmed;
     }
 

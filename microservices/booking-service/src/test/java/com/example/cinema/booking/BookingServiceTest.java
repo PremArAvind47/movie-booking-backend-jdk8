@@ -5,6 +5,7 @@ import com.example.cinema.booking.client.MovieDto;
 import com.example.cinema.booking.client.PaymentClient;
 import com.example.cinema.booking.client.PaymentResult;
 import com.example.cinema.booking.client.ReservationDto;
+import com.example.cinema.booking.events.BookingEventPublisher;
 import com.example.cinema.platform.ApiException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,10 +16,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Tests the ORCHESTRATION with fake clients: no network, no other service needed. */
@@ -27,6 +30,7 @@ class BookingServiceTest {
     private MovieClient movieClient;
     private PaymentClient paymentClient;
     private BookingRepository repository;
+    private BookingEventPublisher events;
     private BookingService service;
 
     @BeforeEach
@@ -34,7 +38,8 @@ class BookingServiceTest {
         movieClient = mock(MovieClient.class);
         paymentClient = mock(PaymentClient.class);
         repository = new BookingRepository();
-        service = new BookingService(movieClient, paymentClient, repository, new BookingRules(6));
+        events = mock(BookingEventPublisher.class);
+        service = new BookingService(movieClient, paymentClient, repository, new BookingRules(6), events);
         when(movieClient.getMovie(any(), anyString())).thenReturn(new MovieDto(2L, "Batman", 200, 7));
         when(movieClient.reserve(any(), anyString())).thenReturn(new ReservationDto("k", 2L, 2));
     }
@@ -49,6 +54,8 @@ class BookingServiceTest {
         assertEquals(400, booking.amount());                       // 200 x 2 seats
         verify(movieClient, never()).release(anyString(), anyString());
         assertEquals(1, repository.all().size());
+        // one message for the others, with the booking's own data
+        verify(events).bookingConfirmed(eq(booking.id()), eq(2L), eq("Batman"), eq(2), eq(400), anyString());
     }
 
     @Test
@@ -61,6 +68,7 @@ class BookingServiceTest {
         assertEquals("PAYMENT_DECLINED", e.getCode());
         verify(movieClient).release(anyString(), anyString());     // the undo step ran
         assertEquals(BookingStatus.PAYMENT_DECLINED, repository.all().get(0).status());
+        verifyNoInteractions(events);                              // no message for a booking that did not happen
     }
 
     @Test
@@ -73,6 +81,7 @@ class BookingServiceTest {
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, e.getStatus());
         verify(movieClient).release(anyString(), anyString());
         assertEquals(BookingStatus.FAILED, repository.all().get(0).status());
+        verifyNoInteractions(events);
     }
 
     @Test

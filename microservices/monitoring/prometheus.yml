@@ -15,6 +15,8 @@ scrape_configs:
         labels: { application: movie-service }
       - targets: ["host.docker.internal:8082"]
         labels: { application: booking-service }
+      - targets: ["host.docker.internal:8084"]
+        labels: { application: notification-service }
       - targets: ["host.docker.internal:8083"]
         labels: { application: payment-service }
       - targets: ["host.docker.internal:8080"]

@@ -2,6 +2,7 @@
 # Start order: config-server and discovery-server first, then the services, then the gateway.
 # Only the gateway is the real front door. Ports 8761 (Eureka dashboard) and 8888 (config) are
 # published ONLY for learning: remove them in production. The business services are NOT published.
+# Kafka (the message box) is started here too. Do not run kafka/docker-compose.yml at the same time (same port 9092).
 services:
   config-server:
     build:
@@ -35,6 +36,34 @@ services:
       timeout: 3s
       retries: 30
       start_period: 20s
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:4.1.2
+    ports:
+      - "9092:9092"                          # learning only: lets you look at the topic from your PC
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # 2 doors: 19092 for the services inside Docker (kafka:19092), 9092 for your PC (localhost:9092)
+      KAFKA_LISTENERS: PLAINTEXT://:19092,HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms256m"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 15s
     restart: unless-stopped
 
   movie-service:
@@ -79,6 +108,30 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  notification-service:
+    build:
+      context: .
+      args:
+        MODULE: notification-service
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka
+      KAFKA_URL: kafka:19092
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8084/actuator/health/readiness"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
   booking-service:
     build:
       context: .
@@ -87,6 +140,7 @@ services:
     environment:
       CONFIG_SERVER_URL: http://config-server:8888
       EUREKA_URL: http://discovery-server:8761/eureka
+      KAFKA_URL: kafka:19092
     depends_on:
       config-server:
         condition: service_healthy
@@ -95,6 +149,8 @@ services:
       movie-service:
         condition: service_healthy
       payment-service:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health/readiness"]

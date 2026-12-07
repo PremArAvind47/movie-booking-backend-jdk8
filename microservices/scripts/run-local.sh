@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Starts all 6 apps as normal Java programs (no Docker needed).
+# Starts all 7 apps as normal Java programs (no Docker needed).
+# Kafka (the message box) is NOT started here: run  docker compose up -d  in microservices/kafka first.
+# Without Kafka everything still works, only the notification messages are missed.
 # Run it from anywhere. First build once:   cd microservices && mvn package -DskipTests
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,6 +23,7 @@ start config-server 8888
 start discovery-server 8761
 start movie-service 8081
 start payment-service 8083
+start notification-service 8084
 # optional: BOOKING_JAVA_OPTS="-javaagent:/path/glowroot.jar" bash scripts/run-local.sh  (Glowroot only on booking-service)
 start booking-service 8082 "${BOOKING_JAVA_OPTS:-}"
 start api-gateway 8080
