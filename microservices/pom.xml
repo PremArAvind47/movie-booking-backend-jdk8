@@ -31,6 +31,9 @@
         <module>config-server</module>
         <module>movie-service</module>
         <module>payment-service</module>
+        <module>notification-service</module>
+        <module>auth-service</module>
+        <module>ai-service</module>
         <module>booking-service</module>
         <module>api-gateway</module>
     </modules>
@@ -52,6 +55,11 @@
             <dependency>
                 <groupId>org.springdoc</groupId>
                 <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webflux-ui</artifactId>
                 <version>${springdoc.version}</version>
             </dependency>
         </dependencies>

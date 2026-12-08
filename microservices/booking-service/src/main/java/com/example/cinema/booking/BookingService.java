@@ -6,6 +6,7 @@ import com.example.cinema.booking.client.PaymentClient;
 import com.example.cinema.booking.client.PaymentRequest;
 import com.example.cinema.booking.client.PaymentResult;
 import com.example.cinema.booking.client.ReserveRequest;
+import com.example.cinema.booking.events.BookingEventPublisher;
 import com.example.cinema.platform.ApiException;
 import com.example.cinema.platform.RequestIdFilter;
 import org.slf4j.Logger;
@@ -27,6 +28,8 @@ import java.util.UUID;
  *   2. reserve the seats                undo = release the seats
  *   3. charge the payment               if declined or not available: release the seats (compensation)
  *   4. save the booking as CONFIRMED
+ *   (the customer id comes from the login token and is saved in the booking and in the message)
+ *   5. tell the others through Kafka (fire and forget, never fails the booking)
  */
 @Service
 public class BookingService {
@@ -37,16 +40,19 @@ public class BookingService {
     private final PaymentClient paymentClient;
     private final BookingRepository repository;
     private final BookingRules rules;
+    private final BookingEventPublisher events;
 
     public BookingService(MovieClient movieClient, PaymentClient paymentClient,
-                          BookingRepository repository, BookingRules rules) {
+                          BookingRepository repository, BookingRules rules, BookingEventPublisher events) {
         this.movieClient = movieClient;
         this.paymentClient = paymentClient;
         this.repository = repository;
         this.rules = rules;
+        this.events = events;
     }
 
-    public Booking book(CreateBookingRequest request) {
+    /** customerId = who is logged in (the "sub" of the token). The controller reads it, never the client's body. */
+    public Booking book(CreateBookingRequest request, String customerId) {
         if (request.seats() > rules.maxSeatsPerBooking()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "TOO_MANY_SEATS",
                     "You can book at most " + rules.maxSeatsPerBooking() + " seats at once");
@@ -62,7 +68,7 @@ public class BookingService {
         // 2. reserve the seats (409 NOT_ENOUGH_SEATS ends the booking here, nothing to undo)
         movieClient.reserve(new ReserveRequest(bookingId, movie.id(), request.seats()), requestId);
 
-        Booking booking = new Booking(bookingId, movie.id(), movie.title(), request.seats(), amount,
+        Booking booking = new Booking(bookingId, customerId, movie.id(), movie.title(), request.seats(), amount,
                 BookingStatus.FAILED, "in progress", Instant.now());
 
         // 3. charge the payment
@@ -83,12 +89,20 @@ public class BookingService {
         Booking confirmed = booking.withStatus(BookingStatus.CONFIRMED, "Paid, payment id " + payment.paymentId());
         repository.save(confirmed);
         log.info("Booking {} confirmed: {} x {} = {}", bookingId, movie.title(), request.seats(), amount);
+
+        // 5. a message for the others (notification-service reads it). It never fails the booking.
+        events.bookingConfirmed(bookingId, movie.id(), movie.title(), request.seats(), amount, customerId, requestId);
         return confirmed;
     }
 
-    public Booking get(String id) {
-        return repository.find(id).orElseThrow(() ->
+    /** An ADMIN may read any booking. A normal user may read only their own. */
+    public Booking get(String id, String customerId, boolean admin) {
+        Booking booking = repository.find(id).orElseThrow(() ->
                 new ApiException(HttpStatus.NOT_FOUND, "BOOKING_NOT_FOUND", "No booking with id " + id));
+        if (!admin && !Objects.equals(booking.customerId(), customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "NOT_YOUR_BOOKING", "This booking belongs to another customer");
+        }
+        return booking;
     }
 
     public List<Booking> list() {

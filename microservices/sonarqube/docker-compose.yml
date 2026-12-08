@@ -1,0 +1,18 @@
+# Step 17: SonarQube (checks code quality). Uses a lot of RAM (about 2-3 GB).
+# Stop the 6 apps and monitoring/ first.   Run from this folder:   docker compose up -d
+# First start takes 1-2 minutes. Open http://localhost:9000   (first login: admin / admin, it asks for a new password)
+services:
+  sonarqube:
+    image: sonarqube:community
+    ports:
+      - "9000:9000"
+    volumes:
+      # keep the data between restarts
+      - sonar_data:/opt/sonarqube/data
+      - sonar_extensions:/opt/sonarqube/extensions
+      - sonar_logs:/opt/sonarqube/logs
+
+volumes:
+  sonar_data:
+  sonar_extensions:
+  sonar_logs:

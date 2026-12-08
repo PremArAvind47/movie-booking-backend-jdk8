@@ -1,0 +1,27 @@
+# Prometheus asks every app for its numbers every 5 seconds (a "scrape").
+# host.docker.internal = your PC, seen from inside the container.
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: microservices
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["host.docker.internal:8888"]
+        labels: { application: config-server }
+      - targets: ["host.docker.internal:8761"]
+        labels: { application: discovery-server }
+      - targets: ["host.docker.internal:8081"]
+        labels: { application: movie-service }
+      - targets: ["host.docker.internal:8082"]
+        labels: { application: booking-service }
+      - targets: ["host.docker.internal:8084"]
+        labels: { application: notification-service }
+      - targets: ["host.docker.internal:8085"]
+        labels: { application: auth-service }
+      - targets: ["host.docker.internal:8086"]
+        labels: { application: ai-service }
+      - targets: ["host.docker.internal:8083"]
+        labels: { application: payment-service }
+      - targets: ["host.docker.internal:8080"]
+        labels: { application: api-gateway }
