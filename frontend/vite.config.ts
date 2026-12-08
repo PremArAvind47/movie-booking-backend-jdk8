@@ -11,5 +11,5 @@ export default defineConfig({
       "/api": { target: process.env.GATEWAY_URL ?? "http://localhost:8080", changeOrigin: true },
     },
   },
-  test: { environment: "node" },
+  test: { environment: "jsdom", globals: true, setupFiles: "./src/test-setup.ts" },
 });

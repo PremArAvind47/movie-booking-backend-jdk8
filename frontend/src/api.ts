@@ -123,3 +123,54 @@ export async function askAi(kind: "ask" | "tools" | "agent", text: string): Prom
   const raw = await request<unknown>(`/api/v1/ai/${kind}?${param}=${encodeURIComponent(text)}`);
   return typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
 }
+
+// ---- Streaming (Server-Sent Events) ----
+// The server sends: "data:piece\n\n" for every piece of the answer.
+// A network read can cut a message in the middle, so we keep the unfinished part (rest).
+export function parseSse(buffer: string): { pieces: string[]; rest: string } {
+  const parts = buffer.replace(/\r\n/g, "\n").split("\n\n");
+  const rest = parts.pop() ?? ""; // the last part may be unfinished
+  const pieces = parts.map((event) =>
+    event
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5)) // only remove "data:" (a piece may start with a space)
+      .join("\n"),
+  );
+  return { pieces, rest };
+}
+
+// EventSource cannot send an Authorization header, so we use fetch and read the body piece by piece.
+export async function streamAi(question: string, onPiece: (piece: string) => void, signal?: AbortSignal) {
+  const session = loadSession();
+  const headers = new Headers();
+  if (session) headers.set("Authorization", `Bearer ${session.token}`);
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1/ai/stream?question=${encodeURIComponent(question)}`, { headers, signal });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") return;
+    throw { status: 0, code: "NETWORK", message: "Cannot reach the server. Is the gateway running?" } as ApiError;
+  }
+  if (!res.ok) {
+    const error = await toApiError(res);
+    if (res.status === 401 && session) onUnauthorized();
+    throw error;
+  }
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const { pieces, rest } = parseSse(buffer);
+      buffer = rest;
+      pieces.forEach(onPiece);
+    }
+  } catch (e) {
+    if ((e as Error).name === "AbortError") return;
+    throw { status: 0, code: "STREAM_BROKEN", message: "The answer stopped in the middle." } as ApiError;
+  }
+}

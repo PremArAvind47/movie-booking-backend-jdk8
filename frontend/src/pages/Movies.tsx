@@ -1,27 +1,23 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { createBooking, getMovies, type ApiError, type Booking, type Movie } from "../api";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { type Movie } from "../api";
 import { useAuth } from "../auth";
+import { useCreateBooking, useMovies } from "../hooks";
 
 export default function Movies() {
   const { session } = useAuth();
-  const [movies, setMovies] = useState<Movie[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { data: movies, error, isPending, refetch } = useMovies();
 
-  async function load() {
-    try {
-      setMovies(await getMovies());
-      setLoadError(null);
-    } catch (err) {
-      setLoadError((err as ApiError).message);
-    }
-  }
-  useEffect(() => {
-    load();
-  }, []);
-
-  if (loadError) return <p className="error">{loadError}</p>;
-  if (!movies) return <p>Loading movies...</p>;
+  if (isPending) return <p aria-live="polite">Loading movies...</p>;
+  if (error)
+    return (
+      <div>
+        <p className="error" role="alert">{error.message}</p>
+        <button onClick={() => refetch()}>Try again</button>
+      </div>
+    );
 
   return (
     <>
@@ -33,33 +29,28 @@ export default function Movies() {
       )}
       <div className="grid">
         {movies.map((m) => (
-          <MovieCard key={m.id} movie={m} canBook={!!session} onBooked={load} />
+          <MovieCard key={m.id} movie={m} canBook={!!session} />
         ))}
       </div>
     </>
   );
 }
 
-function MovieCard({ movie, canBook, onBooked }: { movie: Movie; canBook: boolean; onBooked: () => void }) {
-  const [seats, setSeats] = useState(1);
-  const [busy, setBusy] = useState(false);
-  const [booking, setBooking] = useState<Booking | null>(null);
-  const [error, setError] = useState<string | null>(null);
+const seatSchema = z.object({
+  seats: z.number({ error: "Enter a number" }).int("Whole seats only").min(1, "At least 1 seat").max(6, "At most 6 seats"),
+});
+type SeatFields = z.infer<typeof seatSchema>;
 
-  async function book() {
-    setBusy(true);
-    setError(null);
-    setBooking(null);
-    try {
-      setBooking(await createBooking(movie.id, seats));
-    } catch (err) {
-      const e = err as ApiError;
-      setError(`${e.message} (${e.code})`);
-    } finally {
-      setBusy(false);
-      onBooked(); // refresh the free seats
-    }
-  }
+export function MovieCard({ movie, canBook }: { movie: Movie; canBook: boolean }) {
+  const booking = useCreateBooking();
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<SeatFields>({ resolver: zodResolver(seatSchema), defaultValues: { seats: 1 } });
+
+  const onSubmit = ({ seats }: SeatFields) => booking.mutate({ movieId: movie.id, seats });
+  const result = booking.data;
 
   return (
     <div className="card">
@@ -70,24 +61,29 @@ function MovieCard({ movie, canBook, onBooked }: { movie: Movie; canBook: boolea
         {movie.freeSeats} free seats
       </p>
       {canBook && (
-        <div className="row">
+        <form onSubmit={handleSubmit(onSubmit)} className="row" noValidate>
           <input
             type="number"
-            min={1}
-            max={6}
-            value={seats}
-            onChange={(e) => setSeats(Number(e.target.value))}
             aria-label={`Seats for ${movie.title}`}
+            aria-invalid={!!errors.seats}
+            {...register("seats", { valueAsNumber: true })}
           />
-          <button onClick={book} disabled={busy}>{busy ? "Booking..." : "Book"}</button>
-        </div>
+          <button disabled={booking.isPending}>{booking.isPending ? "Booking..." : "Book"}</button>
+        </form>
       )}
-      {booking && (
-        <p className={booking.status === "CONFIRMED" ? "ok" : "error"}>
-          {booking.status}: {booking.seats} seat(s), {booking.amount} rupees. Booking id: <code>{booking.id}</code>
-        </p>
-      )}
-      {error && <p className="error" role="alert">{error}</p>}
+      {errors.seats && <p className="error" role="alert">{errors.seats.message}</p>}
+      <div aria-live="polite">
+        {result && (
+          <p className={result.status === "CONFIRMED" ? "ok" : "error"}>
+            {result.status}: {result.seats} seat(s), {result.amount} rupees. Booking id: <code>{result.id}</code>
+          </p>
+        )}
+        {booking.error && (
+          <p className="error" role="alert">
+            {booking.error.message} ({booking.error.code})
+          </p>
+        )}
+      </div>
     </div>
   );
 }

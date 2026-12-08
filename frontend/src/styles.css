@@ -18,3 +18,22 @@ button { cursor: pointer; }
 table { border-collapse: collapse; width: 100%; margin: .75rem 0; background: #fff; }
 th, td { border: 1px solid #ddd; padding: .4rem; text-align: left; }
 .answer { background: #fff; padding: 1rem; border-radius: 8px; white-space: pre-wrap; }
+
+.scroll { overflow-x: auto; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 0; background: #fff; padding: .5rem; z-index: 10; }
+:focus-visible { outline: 3px solid #4d90fe; outline-offset: 2px; }
+input[aria-invalid="true"] { border: 2px solid #b00020; }
+button:disabled { cursor: not-allowed; opacity: .6; }
+@media (max-width: 600px) {
+  .bar { flex-direction: column; align-items: flex-start; }
+  .narrow { max-width: none; }
+  .row { flex-wrap: wrap; }
+}
+@media (prefers-color-scheme: dark) {
+  :root { color: #e8e8f0; background: #14141c; }
+  .card, table, .answer { background: #1f1f2b; }
+  th, td { border-color: #3a3a4a; }
+  input, select { background: #14141c; color: inherit; border: 1px solid #555; }
+  .hint { color: #aaa; } .error { color: #ff6b81; } .ok { color: #5fd38d; }
+}

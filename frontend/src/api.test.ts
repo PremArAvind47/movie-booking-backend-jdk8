@@ -17,3 +17,19 @@ describe("decodeToken", () => {
     expect(decodeToken(fakeToken({ sub: "x" })).roles).toEqual([]);
   });
 });
+
+import { parseSse } from "./api";
+
+describe("parseSse", () => {
+  it("reads full messages and keeps pieces that start with a space", () => {
+    expect(parseSse("data:Hello\n\ndata: world\n\n")).toEqual({ pieces: ["Hello", " world"], rest: "" });
+  });
+
+  it("keeps an unfinished message for the next read", () => {
+    expect(parseSse("data:One\n\ndata:Tw")).toEqual({ pieces: ["One"], rest: "data:Tw" });
+  });
+
+  it("understands Windows line ends", () => {
+    expect(parseSse("data:A\r\n\r\n").pieces).toEqual(["A"]);
+  });
+});

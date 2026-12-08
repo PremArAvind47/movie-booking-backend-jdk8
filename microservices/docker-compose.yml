@@ -236,3 +236,16 @@ services:
       retries: 30
       start_period: 20s
     restart: unless-stopped
+
+  # The web page. Open http://localhost:${FRONTEND_PORT:-3000}. nginx forwards /api to the gateway.
+  frontend:
+    build:
+      context: ../frontend
+    environment:
+      GATEWAY_URL: http://api-gateway:8080
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    restart: unless-stopped

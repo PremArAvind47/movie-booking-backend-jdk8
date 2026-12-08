@@ -1,10 +1,26 @@
+import { Component, lazy, Suspense, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes } from "react-router-dom";
-import type { ReactNode } from "react";
 import { useAuth } from "./auth";
 import Login from "./pages/Login";
 import Movies from "./pages/Movies";
 import Bookings from "./pages/Bookings";
-import Assistant from "./pages/Assistant";
+// lazy = this page is downloaded only when the user opens it (smaller first load)
+const Assistant = lazy(() => import("./pages/Assistant"));
+
+// If a page crashes while drawing, show a message instead of a white screen.
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <p className="error" role="alert">Something went wrong on this page. Please reload.</p>
+    ) : (
+      this.props.children
+    );
+  }
+}
 
 // Only logged-in users may open this page. (The server checks again: this is only for comfort.)
 function RequireLogin({ children }: { children: ReactNode }) {
@@ -16,6 +32,7 @@ export default function App() {
   const { session, signOut } = useAuth();
   return (
     <>
+      <a className="skip" href="#main">Skip to content</a>
       <header className="bar">
         <strong>Cinema</strong>
         <nav>
@@ -34,7 +51,9 @@ export default function App() {
           )}
         </span>
       </header>
-      <main>
+      <main id="main">
+        <ErrorBoundary>
+        <Suspense fallback={<p>Loading...</p>}>
         <Routes>
           <Route path="/" element={<Movies />} />
           <Route path="/login" element={<Login />} />
@@ -42,6 +61,8 @@ export default function App() {
           <Route path="/assistant" element={<RequireLogin><Assistant /></RequireLogin>} />
           <Route path="*" element={<p>Page not found.</p>} />
         </Routes>
+        </Suspense>
+        </ErrorBoundary>
       </main>
     </>
   );

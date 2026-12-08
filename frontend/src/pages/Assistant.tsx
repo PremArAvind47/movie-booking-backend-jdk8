@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { askAi, type ApiError } from "../api";
+import { useStreamingAnswer } from "../hooks";
 
-type Mode = "ask" | "tools" | "agent";
+type Mode = "ask" | "chat" | "tools" | "agent";
 
 const HELP: Record<Mode, string> = {
-  ask: "Answers from our movie file, with proof (source).",
+  ask: "Answers from our movie file, with proof (source). Checked before it is shown, so it comes all at once.",
+  chat: "Plain chat. The words appear one by one while the model writes.",
   tools: "Can use tools: seats left, price, movie list, customer details (ADMIN only).",
   agent: "Solves a task in several steps using the tools. Slow.",
 };
@@ -15,12 +17,17 @@ export default function Assistant() {
   const [answer, setAnswer] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const stream = useStreamingAnswer();
 
   async function send(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setAnswer(null);
     setError(null);
+    if (mode === "chat") {
+      stream.ask(text);
+      return;
+    }
+    setBusy(true);
     try {
       setAnswer(await askAi(mode, text));
     } catch (err) {
@@ -31,6 +38,7 @@ export default function Assistant() {
     }
   }
 
+  const streaming = mode === "chat" && stream.status === "streaming";
   return (
     <>
       <h2>AI assistant</h2>
@@ -39,6 +47,7 @@ export default function Assistant() {
           Mode
           <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
             <option value="ask">Ask the movie file</option>
+            <option value="chat">Chat (streaming)</option>
             <option value="tools">Ask with tools</option>
             <option value="agent">Agent (multi-step)</option>
           </select>
@@ -48,10 +57,30 @@ export default function Assistant() {
           Your question
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Who directed Inception?" />
         </label>
-        <button disabled={busy || !text.trim()}>{busy ? "Thinking... (can take a minute)" : "Send"}</button>
+        <div className="row">
+          <button disabled={busy || streaming || !text.trim()}>
+            {busy ? "Thinking... (can take a minute)" : streaming ? "Writing..." : "Send"}
+          </button>
+          {streaming && (
+            <button type="button" onClick={stream.stop}>
+              Stop
+            </button>
+          )}
+        </div>
       </form>
-      {answer && <pre className="answer">{answer}</pre>}
-      {error && <p className="error" role="alert">{error}</p>}
+      <div aria-live="polite">
+        {mode === "chat" ? (
+          <>
+            {stream.text && <pre className="answer">{stream.text}</pre>}
+            {stream.error && <p className="error" role="alert">{stream.error}</p>}
+          </>
+        ) : (
+          <>
+            {answer && <pre className="answer">{answer}</pre>}
+            {error && <p className="error" role="alert">{error}</p>}
+          </>
+        )}
+      </div>
     </>
   );
 }

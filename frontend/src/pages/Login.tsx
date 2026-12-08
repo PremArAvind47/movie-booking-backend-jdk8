@@ -1,43 +1,54 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { login, type ApiError } from "../api";
 import { useAuth } from "../auth";
+
+// The rules of the form live in ONE place (a schema). The same schema gives the TypeScript type.
+const schema = z.object({
+  username: z.string().trim().min(1, "Enter your username"),
+  password: z.string().min(1, "Enter your password"),
+});
+type Fields = z.infer<typeof schema>;
 
 export default function Login() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
-  const [username, setUsername] = useState("user");
-  const [password, setPassword] = useState("user123");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<Fields>({ resolver: zodResolver(schema), defaultValues: { username: "user", password: "user123" } });
 
-  async function submit(e: FormEvent) {
-    e.preventDefault(); // do not reload the page
-    setBusy(true);
-    setError(null);
+  // handleSubmit runs the rules first; onSubmit is called only when the form is valid.
+  async function onSubmit(values: Fields) {
+    setServerError(null);
     try {
-      signIn(await login(username, password));
+      signIn(await login(values.username, values.password));
       navigate("/");
     } catch (err) {
-      setError((err as ApiError).message);
-    } finally {
-      setBusy(false);
+      setServerError((err as ApiError).message);
     }
   }
 
   return (
-    <form onSubmit={submit} className="card narrow">
+    <form onSubmit={handleSubmit(onSubmit)} className="card narrow" noValidate>
       <h2>Log in</h2>
       <label>
         Username
-        <input value={username} onChange={(e) => setUsername(e.target.value)} />
+        <input {...register("username")} autoComplete="username" aria-invalid={!!errors.username} />
+        {errors.username && <span className="error" role="alert">{errors.username.message}</span>}
       </label>
       <label>
         Password
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <input type="password" {...register("password")} autoComplete="current-password" aria-invalid={!!errors.password} />
+        {errors.password && <span className="error" role="alert">{errors.password.message}</span>}
       </label>
-      <button disabled={busy}>{busy ? "Please wait..." : "Log in"}</button>
-      {error && <p className="error" role="alert">{error}</p>}
+      <button disabled={isSubmitting}>{isSubmitting ? "Please wait..." : "Log in"}</button>
+      {serverError && <p className="error" role="alert">{serverError}</p>}
       <p className="hint">Demo users: user/user123, ravi/ravi123, admin/admin123</p>
     </form>
   );
