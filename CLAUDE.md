@@ -33,6 +33,10 @@ then commit and push directly to `main`.
   and `session_01LeGxRFxQk7s3GYeCh8TEAg` ("gacode"). Read them with `list_events`, filtered to `user` and `assistant`.
   Results are huge, so save to a file and extract the text with a script.
 
+## FRONTEND (started 8 Dec 2026)
+User asked for a frontend (knows no frontend, wants about 1 year of experience level, 'you complete it, then we study'); he said he likes React and told me to pick: I chose React + Vite + TypeScript, plain CSS, react-router, folder `frontend/` (see `frontend/README.md`). Pages: Login, Movies (book seats), Bookings (find by id, ADMIN list), AI assistant. Vite proxy `/api` -> gateway 8080 (no CORS). Token in sessionStorage.
+TESTED here: `npm run build`, 2 Vitest tests, and a real headless Chromium run against all 9 backend apps + fake Ollama (11 steps: public movies, redirect to login, wrong password, login, book 2 Avengers CONFIRMED, Dune 5 seats declined, find own booking, USER sees no admin button, AI guard 400, AI tools path, ADMIN list). NOT tested: real Ollama answers in the page, Windows laptop, Postman. STUDY NOT STARTED: the frontend is NOT done until we study it together and he says he understands. Plan: F1 what a frontend is + browser/React idea, F2 api.ts, F3 auth + login, F4 pages (state, forms), F5 routes and guards, F6 errors and honest gaps.
+
 ## ONE PROJECT (since 8 Dec 2026) - read this before anything else about code locations
 The user asked ('make it as one perfect project... backend first, frontend later') and chose 'AI as a new service'. DONE and pushed 8 Dec 2026:
 - The old stand-alone AI app (repo root `pom.xml` + `src/`, Boot 4.1.1) is GONE from the root. Its code now lives in `microservices/ai-service` (package `com.example.cinema.ai`, port 8086, Config Server + Eureka like the others, settings in `microservices/config-repo/ai-service.properties`). Files were moved with `git mv` (history kept). The old demo `BookingController` (`/api/bookings`, `/api/movies`) and `HelloController` (`/hello`) and `BookingRequest` were DELETED (booking-service and movie-service replace them).
