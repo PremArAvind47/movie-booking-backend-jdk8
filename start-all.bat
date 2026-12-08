@@ -1,5 +1,6 @@
 @echo off
-rem Double-click this file. It starts: Ollama (if not running), the backend (9 apps), the frontend, then opens the browser.
+rem Double-click this file. It starts: Ollama (if not running) and the backend (9 apps).
+rem The frontend is started by you in VS Code: npm run dev
 rem First run or after code changes: start-all.bat rebuild   (builds the backend jars again)
 title Cinema - start all
 set JAVA_HOME=C:\Users\bluescopetech.naren\.jdks\ms-21.0.12.1
@@ -35,16 +36,8 @@ if "%NEED_BUILD%"=="1" (
   echo Jars found, skipping the build. Use: start-all.bat rebuild
 )
 
-echo [3/4] Backend and frontend
+echo [3/4] Backend
 start "Backend" "C:\Program Files\Git\bin\bash.exe" -c "cd microservices && bash scripts/run-local.sh; exec bash"
-if not exist "frontend\node_modules" (
-  echo First time: installing the frontend packages...
-  pushd frontend
-  call npm install
-  popd
-)
-start "Frontend" cmd /k "cd /d %~dp0frontend && npm run dev"
-
 echo [4/4] Waiting for the backend. About 2 to 3 minutes...
 :wait
 curl -s -o nul -f http://localhost:8080/api/v1/movies
@@ -52,7 +45,6 @@ if not errorlevel 1 goto ready
 timeout /t 5 /nobreak >nul
 goto wait
 :ready
-echo Ready. Opening the browser.
-start http://localhost:5173
-echo You can close this window. Use stop-all.bat to stop everything.
+echo Backend is ready. Now start the frontend in VS Code: npm run dev, then open http://localhost:5173
+echo Use stop-all.bat to stop the backend.
 pause
