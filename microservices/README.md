@@ -1,9 +1,11 @@
-# Cinema microservices (Block 2: steps 9 to 15 and 24, production style)
+# Cinema (ONE project: microservices + the AI service). Block 2: steps 9 to 15 and 24, production style
 
-A small but production-shaped Spring Cloud system: 5 business services (incl. login), 3 platform services, and Kafka (the message box).
-**No database and no AI on purpose**: the data is hardcoded and kept in memory, so you can study
-the microservice parts only. It lives next to the AI app of this repo but is a **separate project**
-(own `pom.xml`, Spring Boot 4.0.9 + Spring Cloud 2025.1.4, Java 21).
+A small but production-shaped Spring Cloud system: 6 business services (booking, movie, payment, notification, login and the AI service),
+3 platform parts (config server, Eureka, gateway), and Kafka (the message box).
+**No database on purpose**: the data is hardcoded and kept in memory, so you can study the microservice parts only.
+Since 8 Dec 2026 this folder is the **whole backend of the repo**: the old stand-alone AI app (Spring AI + Ollama, once in the repo root)
+is now the service `ai-service` (own folder, same `pom.xml` parent, Spring Boot 4.0.9 + Spring Cloud 2025.1.4, Java 21).
+A frontend is planned next; it will talk only to the gateway.
 
 ## The picture
 
@@ -15,7 +17,7 @@ the microservice parts only. It lives next to the AI app of this repo but is a *
                      |   api-gateway   |--------------------------------->| discovery-server   |
                      |   :8080         |                                   | (Eureka)   :8761   |
                      +-----------------+                                   +--------------------+
-            /api/v1/movies /      \ /api/v1/bookings                         ^   ^   ^   ^
+   /api/v1/movies /   /api/v1/bookings \  \ /api/v1/ai                    ^   ^   ^   ^
                           v        v                                         |   |   |   |  every service
               +---------------+   +------------------+   Feign              |   |   |   |  registers itself
               | movie-service |<--| booking-service  |---------+            |   |   |   |
@@ -24,10 +26,10 @@ the microservice parts only. It lives next to the AI app of this repo but is a *
                   (internal:              (the boss of      | payment-service |
                /reservations)             a booking)        |  :8083 internal |
                                                             +-----------------+
-              +----------------+
-              | config-server  |  gives every service its settings from config-repo/
-              |   :8888        |
-              +----------------+
+              +----------------+                       +------------------+
+              | config-server  |  settings             | ai-service :8086 |--> Ollama (on your computer, :11434)
+              |   :8888        |  from config-repo/    | (login needed)   |    chat, embeddings, RAG, tools, agent
+              +----------------+                       +------------------+
 
    booking-service ---- message "booking confirmed" ----> [ Kafka :9092, topic booking-events ] ----> notification-service :8084
    (sends and goes on, does not wait for anyone)           (keeps the messages)                       (reads when it is ready)
@@ -37,11 +39,12 @@ the microservice parts only. It lives next to the AI app of this repo but is a *
 |---|---|---|
 | `config-server` | 8888 | keeps the settings of all services (`config-repo/`) |
 | `discovery-server` | 8761 | Eureka: the phone book (services register, others look them up by name) |
-| `api-gateway` | 8080 | the only front door; adds the request id; routes `/api/v1/movies/**`, `/api/v1/bookings/**`, `/api/v1/auth/**`; checks the login token for bookings |
+| `api-gateway` | 8080 | the only front door; adds the request id; routes `/api/v1/movies/**`, `/api/v1/bookings/**`, `/api/v1/auth/**`, `/api/v1/ai/**`; checks the login token for bookings and AI |
 | `movie-service` | 8081 | movies, free seats, reserve / release seats |
 | `booking-service` | 8082 | creates bookings: calls movie-service and payment-service with OpenFeign |
 | `payment-service` | 8083 | approves or declines a payment (hardcoded rule) |
 | `auth-service` | 8085 | login: `POST /api/v1/auth/login` gives a signed token (JWT). Demo users: `user`/`user123` and `ravi`/`ravi123` (USER), `admin`/`admin123` (ADMIN) |
+| `ai-service` | 8086 | the AI: plain chat, structured answers, embeddings, RAG (`ask`), memory (`chat`), tools and agent, picture reading, streaming, a quiz (`evaluate`). Everything under `/api/v1/ai/`; login needed. Needs Ollama (see below) |
 | `notification-service` | 8084 | reads "booking confirmed" messages from Kafka and "sends" the notification (a log line). Has no API, nobody calls it |
 | Kafka (`apache/kafka`) | 9092 | the message box: topic `booking-events` (3 partitions). Not a Spring app; runs in Docker |
 | `platform-starter` | (library) | shared code: request id filter, one error format. No business logic |
@@ -77,10 +80,12 @@ cd microservices/kafka
 docker compose up -d
 cd ..
 mvn package -DskipTests
-./scripts/run-local.sh        # starts the 8 apps in the right order
-./scripts/smoke-test.sh       # 12 end-to-end checks through the gateway
+./scripts/run-local.sh        # starts the 9 apps in the right order
+./scripts/smoke-test.sh       # 25 end-to-end checks through the gateway
 ./scripts/stop-local.sh
 ```
+
+**The AI service needs Ollama.** Start Ollama first (`ollama serve`, models `qwen2.5:7b`, `nomic-embed-text`, and `qwen2.5vl:3b` for pictures), because `ai-service` makes embeddings when it starts. If Ollama is not running, `run-local.sh` prints a warning, skips `ai-service` and starts everything else; the gateway then answers 503 on `/api/v1/ai/**`. With Docker, `ai-service` reaches Ollama on your computer as `host.docker.internal:11434` (`OLLAMA_URL`). The AI settings are in `config-repo/ai-service.properties`.
 
 ## Things to try
 
@@ -91,6 +96,14 @@ TOKEN=$(curl -s -H "Content-Type: application/json" -d '{"username":"user","pass
 curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"movieId":2,"seats":2}' localhost:8080/api/v1/bookings
 curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/bookings   # 403: only ADMIN lists all bookings
 ```
+
+**AI (needs Ollama and a token).** All AI URLs moved from `/ai/...` to `/api/v1/ai/...` and need `Authorization: Bearer <token>`:
+```
+curl -H "Authorization: Bearer $TOKEN" "localhost:8080/api/v1/ai/ask?question=Who%20directed%20Inception"
+curl -H "Authorization: Bearer $TOKEN" "localhost:8080/api/v1/ai/tools?question=How%20many%20seats%20are%20free%20for%20Batman"
+curl -H "Authorization: Bearer $ADMIN_TOKEN" "localhost:8080/api/v1/ai/evaluate?agent=false"   # the quiz: ADMIN only, takes minutes
+```
+The role for the tools (who may read customer details) now comes from the token (USER or ADMIN), not from the old `X-Role` header. Sending `X-Role: ADMIN` does nothing.
 
 **Security (step 24).** No token = 401; a fake, changed or expired token = 401; a USER who lists all bookings or reads another user's booking = 403; ADMIN may do both. `scripts/smoke-test.sh` checks all of it. Try the same on booking-service directly (`localhost:8082`): it checks the token again.
 
@@ -113,7 +126,7 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/bookings   # 403: o
 | Central settings, change without restart | `config-server`, `config-repo/`, `@RefreshScope` in `BookingRules` and `PaymentRules` |
 | One public front door, internal APIs hidden | `config-repo/api-gateway.properties` (only 2 routes) and Docker ports (only the gateway is published) |
 | Circuit breaker, timeouts, fallback | the `resilience4j.*` keys in `config-repo/booking-service.properties`, `*FallbackFactory` |
-| Retries only where safe | Feign retry works because every call is **idempotent** (booking id as key); the gateway retries **GET only** |
+| Retries only where safe | Feign retry works because every call is **idempotent** (booking id as key); the gateway retries **GET only**, and only on the movies and bookings routes (never on the AI route: a model call is slow and must not run twice by itself) |
 | Undo of a half-done booking (saga) | `BookingService.fail(...)` |
 | Business errors do not trip the circuit breaker | `ignoreExceptions(ApiException.class)` + `DownstreamErrorDecoder` (4xx = answer, 5xx = failure) |
 | Request id across services and in every log line | `RequestIdGlobalFilter` (gateway), `RequestIdFilter` (platform-starter), log pattern in `config-repo/application.properties` |
@@ -125,9 +138,10 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/bookings   # 403: o
 | A reader that is safe to repeat (Kafka can deliver twice) | `BookingEventListener`: remembers the last 1000 `eventId`s |
 | A broken message does not block the topic | `BookingEventListener`: logs `SKIPPED unreadable message` and goes on |
 | Request id also across Kafka | sender puts it in a message header, reader puts it in the log context |
-| Login, token check, roles | `auth-service` (`SecurityConfig`, `TokenService`), `api-gateway/SecurityConfig` (checks the token), `booking-service/SecurityConfig` (checks it again + roles) |
+| Login, token check, roles | `auth-service` (`SecurityConfig`, `TokenService`), `api-gateway/SecurityConfig` (checks the token), `booking-service/SecurityConfig` and `ai-service/SecurityConfig` (check it again + roles) |
+| AI behind the same door (token, one error format, request id, 503/504 when Ollama is down) | `ai-service`: `SecurityConfig`, `AiExceptionHandler`, `InputGuard` (ApiException), the shared `RequestIdFilter`; gateway route `ai` with a 400 s timeout and no retry |
 | Who booked: customer id in the booking and in the Kafka message | `BookingController` reads the token, `BookingService.book(request, customerId)`, `BookingEvent.customerId` |
-| Fast tests of the logic, no network, no broker | `*Test.java` (42 tests) |
+| Fast tests of the logic, no network, no broker | `*Test.java` (82 tests) |
 
 ## Demo settings you must change for production
 
@@ -148,7 +162,10 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/bookings   # 403: o
 
 ## Honest status
 
-- Checked as plain Java processes: all 42 unit tests, the 22 smoke checks (12 old + 10 for login and roles), the outage demos and the live settings change.
+- **One project (8 Dec 2026).** The AI app was moved into `ai-service`. Checked here as plain Java processes with a FAKE Ollama (a small script that answers like Ollama, also asks for a tool): all 82 unit tests, 25 smoke checks, and through the gateway: no token 401, trick phrase 400, USER on the quiz 403, ADMIN token reaches the tool as ADMIN (customer details returned), a USER sending `X-Role: ADMIN` is still denied, plain chat, search, embed and stream answer, Ollama stopped gives the standard 503 `AI_MODEL_UNAVAILABLE`, old `/ai/...` URLs give 404. Spring AI 2.0.1 works on Spring Boot 4.0.9 (the old AI app used 4.1.1). **Not tested:** the real Ollama models through the new gateway route (a real `/api/v1/ai/ask` and the quiz were not run here), Docker for `ai-service`, a browser. Measured: with Ollama stopped an AI call answers 503 after about 6 s (two attempts and a wait); the original app did the same.
+- **Not done yet (honest):** the AI tools still use their OWN fake data (Avengers 42, Batman 7, Dune 120 seats) and do not call `movie-service`, so the AI and the booking can disagree. The AI vector store and memory are in RAM and lost on restart. `ai-service` cannot start without Ollama.
+
+- Checked as plain Java processes (before the AI merge): the outage demos and the live settings change.
 - Kafka part: tested against a **real Kafka 4.1.2 broker** (started from the Apache download, same listener settings as the compose files, auto-create off) with all 7 apps: bookings arrive as notifications, the request id crosses Kafka, a stopped reader catches up, Kafka down does not fail bookings (2 s slower), a repeated and a broken message are skipped. **Not tested:** the `apache/kafka` Docker image itself (no Docker engine there): if `docker compose up` shows a Kafka problem, look at the `kafka` service environment first.
 - Found while testing: a reader that starts BEFORE its topic exists made the broker create the topic with 1 partition, and the reader did not see the 3 partitions for up to 5 minutes (messages in partition 2 were not read). Fix: both services declare the topic (`KafkaTopicConfig`), and the broker has auto-create off.
 - Security part: tested with a real run of all 8 apps and a real Kafka broker: login, 401 for no / fake / changed / expired / wrong-issuer / wrong-secret token, 403 for wrong role and for another user's booking, direct call to booking-service without token = 401, the notification log shows the customer (`NOTIFICATION to user: ...`). Found while testing: Spring Security 7 adds an authority `FACTOR_PASSWORD` to a logged-in user; it first leaked into the token's `roles`, now only `ROLE_*` authorities go in (unit test added). Not tested in a browser or in Docker (`auth-service` was added to `docker-compose.yml`, only `docker compose config` was run).

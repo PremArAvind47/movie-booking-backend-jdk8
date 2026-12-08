@@ -34,6 +34,7 @@ import java.util.UUID;
  *   POST /api/v1/auth/login        open (you have no token yet)
  *   /actuator/**, Swagger pages    open (demo)
  *   /api/v1/bookings/**            needs a valid token
+ *   /api/v1/ai/**                  needs a valid token (every AI call is slow and costs something)
  *   everything else                open here (movies are public; paths without a route give 404)
  */
 @Configuration
@@ -59,7 +60,7 @@ public class SecurityConfig {
                         .pathMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
                         .pathMatchers("/actuator/**", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**",
                                 "/webjars/**").permitAll()
-                        .pathMatchers("/api/v1/bookings/**").authenticated()
+                        .pathMatchers("/api/v1/bookings/**", "/api/v1/ai/**").authenticated()
                         .anyExchange().permitAll())
                 .exceptionHandling(e -> e.authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))
                 .oauth2ResourceServer(o -> o.jwt(j -> j.jwtDecoder(decoder)).authenticationEntryPoint(unauthorized)
