@@ -20,6 +20,7 @@ then commit and push directly to `main`.
 - **Do only what the plan needs. No extra endpoints, features or "bonus" code unless the user asks.** (User said this on 22 Oct 2026 after I added extra endpoints in Part 6.)
 - The project is for LOCAL LEARNING only (user said so, 4 Nov 2026), not for a company or real users. Do not frame check questions as company/production cases; keep them about their own project.
 - **Microservices study (19 Nov 2026): the user knows Java well. Do NOT explain Java code line by line (synchronized, controllers, records...). Teach only the microservice ideas (what each service is for, how services talk, what happens on failure).** He said: "I don't need you to teach me the java, just teach me the microservice."
+- **10 Dec 2026: the user said 'dont ask questions, we dont have time'. Do NOT end lessons with check questions unless he asks; go faster, shorter, and let him say 'done'. Frontend F1 was restarted from zero at his request (he was not aware of the basics).**
 - A session may be told to use a specific branch. If it differs from `main`, tell the user and follow their latest instruction.
 
 **Environment limits learned**
