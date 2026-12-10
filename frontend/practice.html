@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Practice</title>
+  </head>
+  <body>
+    <h2>Plain JS (you update the screen)</h2>
+    <p id="seats">41 free seats</p>
+    <button id="b">Book 1 seat</button>
+
+    <script>
+      let free = 41;
+      document.getElementById("b").onclick = () => {
+        free = free - 1;
+        document.getElementById("seats").innerText = free + " free seats"; // YOU update the screen
+      };
+    </script>
+
+    <h2>React (React updates the screen)</h2>
+    <div id="root"></div>
+    <script type="module" src="/src/practice/practice.tsx"></script>
+  </body>
+</html>
