@@ -1,8 +1,10 @@
 package com.example.cinema.booking.client;
 
-public record PaymentResult(String paymentId, String paymentKey, int amount, String status, String message) {
+public record PaymentResult(String paymentId, String paymentKey, long amountMinor, String currency, String status,
+                            String message) {
 
+    /** CAPTURED = the money was taken. Anything else is not a paid booking. */
     public boolean approved() {
-        return "APPROVED".equals(status);
+        return "CAPTURED".equals(status);
     }
 }

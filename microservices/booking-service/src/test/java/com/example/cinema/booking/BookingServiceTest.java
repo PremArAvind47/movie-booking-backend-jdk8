@@ -3,8 +3,10 @@ package com.example.cinema.booking;
 import com.example.cinema.booking.client.MovieClient;
 import com.example.cinema.booking.client.MovieDto;
 import com.example.cinema.booking.client.PaymentClient;
+import com.example.cinema.booking.client.PaymentRequest;
 import com.example.cinema.booking.client.PaymentResult;
 import com.example.cinema.booking.client.ReservationDto;
+import com.example.cinema.booking.client.ServiceTokenProvider;
 import com.example.cinema.booking.events.BookingEventPublisher;
 import com.example.cinema.platform.ApiException;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +31,7 @@ class BookingServiceTest {
 
     private MovieClient movieClient;
     private PaymentClient paymentClient;
+    private ServiceTokenProvider serviceTokens;
     private BookingRepository repository;
     private BookingEventPublisher events;
     private BookingService service;
@@ -37,16 +40,18 @@ class BookingServiceTest {
     void setUp() {
         movieClient = mock(MovieClient.class);
         paymentClient = mock(PaymentClient.class);
+        serviceTokens = mock(ServiceTokenProvider.class);
+        when(serviceTokens.bearer()).thenReturn("Bearer service-token");
         repository = new BookingRepository();
         events = mock(BookingEventPublisher.class);
-        service = new BookingService(movieClient, paymentClient, repository, new BookingRules(6), events);
+        service = new BookingService(movieClient, paymentClient, serviceTokens, repository, new BookingRules(6), events);
         when(movieClient.getMovie(any(), anyString())).thenReturn(new MovieDto(2L, "Batman", 200, 7));
         when(movieClient.reserve(any(), anyString())).thenReturn(new ReservationDto("k", 2L, 2));
     }
 
     @Test
     void happyPathConfirmsTheBooking() {
-        when(paymentClient.pay(any(), anyString())).thenReturn(new PaymentResult("p1", "k", 400, "APPROVED", "Approved"));
+        when(paymentClient.pay(any(), anyString(), anyString())).thenReturn(new PaymentResult("p1", "k", 40000, "INR", "CAPTURED", "Paid"));
 
         Booking booking = service.book(new CreateBookingRequest(2L, 2), "ann");
 
@@ -61,7 +66,7 @@ class BookingServiceTest {
 
     @Test
     void declinedPaymentReleasesTheSeats() {
-        when(paymentClient.pay(any(), anyString())).thenReturn(new PaymentResult("p1", "k", 400, "DECLINED", "Too big"));
+        when(paymentClient.pay(any(), anyString(), anyString())).thenReturn(new PaymentResult("p1", "k", 40000, "INR", "DECLINED", "Too big"));
 
         ApiException e = assertThrows(ApiException.class, () -> service.book(new CreateBookingRequest(2L, 2), "ann"));
 
@@ -74,7 +79,7 @@ class BookingServiceTest {
 
     @Test
     void paymentServiceDownReleasesTheSeats() {
-        when(paymentClient.pay(any(), anyString())).thenThrow(
+        when(paymentClient.pay(any(), anyString(), anyString())).thenThrow(
                 new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_SERVICE_UNAVAILABLE", "down"));
 
         ApiException e = assertThrows(ApiException.class, () -> service.book(new CreateBookingRequest(2L, 2), "ann"));
@@ -87,7 +92,7 @@ class BookingServiceTest {
 
     @Test
     void failedUndoMarksTheBookingNeedsAttention() {
-        when(paymentClient.pay(any(), anyString())).thenReturn(new PaymentResult("p1", "k", 400, "DECLINED", "No"));
+        when(paymentClient.pay(any(), anyString(), anyString())).thenReturn(new PaymentResult("p1", "k", 40000, "INR", "DECLINED", "No"));
         doThrow(new RuntimeException("movie-service is down")).when(movieClient).release(anyString(), anyString());
 
         assertThrows(ApiException.class, () -> service.book(new CreateBookingRequest(2L, 2), "ann"));
@@ -105,7 +110,7 @@ class BookingServiceTest {
         ApiException e = assertThrows(ApiException.class, () -> service.book(new CreateBookingRequest(2L, 2), "ann"));
 
         assertEquals("NOT_ENOUGH_SEATS", e.getCode());
-        verify(paymentClient, never()).pay(any(), anyString());    // nobody was charged
+        verify(paymentClient, never()).pay(any(), anyString(), anyString());    // nobody was charged
         verify(movieClient, never()).release(anyString(), anyString());
         assertTrue(repository.all().isEmpty());
     }
@@ -120,7 +125,7 @@ class BookingServiceTest {
 
     @Test
     void aUserCanReadTheirOwnBooking() {
-        when(paymentClient.pay(any(), anyString())).thenReturn(new PaymentResult("p1", "k", 400, "APPROVED", "Approved"));
+        when(paymentClient.pay(any(), anyString(), anyString())).thenReturn(new PaymentResult("p1", "k", 40000, "INR", "CAPTURED", "Paid"));
         Booking booking = service.book(new CreateBookingRequest(2L, 2), "ann");
 
         assertEquals(booking.id(), service.get(booking.id(), "ann", false).id());
@@ -128,7 +133,7 @@ class BookingServiceTest {
 
     @Test
     void aUserCannotReadAnotherUsersBooking() {
-        when(paymentClient.pay(any(), anyString())).thenReturn(new PaymentResult("p1", "k", 400, "APPROVED", "Approved"));
+        when(paymentClient.pay(any(), anyString(), anyString())).thenReturn(new PaymentResult("p1", "k", 40000, "INR", "CAPTURED", "Paid"));
         Booking booking = service.book(new CreateBookingRequest(2L, 2), "ann");
 
         ApiException e = assertThrows(ApiException.class, () -> service.get(booking.id(), "bob", false));
@@ -139,9 +144,32 @@ class BookingServiceTest {
 
     @Test
     void anAdminCanReadAnyBooking() {
-        when(paymentClient.pay(any(), anyString())).thenReturn(new PaymentResult("p1", "k", 400, "APPROVED", "Approved"));
+        when(paymentClient.pay(any(), anyString(), anyString())).thenReturn(new PaymentResult("p1", "k", 40000, "INR", "CAPTURED", "Paid"));
         Booking booking = service.book(new CreateBookingRequest(2L, 2), "ann");
 
         assertEquals(booking.id(), service.get(booking.id(), "admin", true).id());
+    }
+
+    @Test
+    void thePaymentIsSentInPaiseWithTheCustomerAndTheServiceToken() {
+        when(paymentClient.pay(any(), anyString(), anyString())).thenReturn(new PaymentResult("p1", "k", 40000, "INR", "CAPTURED", "Paid"));
+
+        Booking booking = service.book(new CreateBookingRequest(2L, 2), "ann");
+
+        // 200 rupees x 2 seats = 400 rupees = 40000 paise
+        verify(paymentClient).pay(eq(new PaymentRequest(booking.id(), "ann", 40000, "INR")), anyString(), eq("Bearer service-token"));
+    }
+
+    @Test
+    void ifTheServiceLoginFailsNobodyIsChargedAndTheSeatsAreReleased() {
+        when(serviceTokens.bearer()).thenThrow(
+                new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "AUTH_SERVICE_UNAVAILABLE", "login down"));
+
+        ApiException e = assertThrows(ApiException.class, () -> service.book(new CreateBookingRequest(2L, 2), "ann"));
+
+        assertEquals("AUTH_SERVICE_UNAVAILABLE", e.getCode());
+        verify(paymentClient, never()).pay(any(), anyString(), anyString());
+        verify(movieClient).release(anyString(), anyString());
+        assertEquals(BookingStatus.FAILED, repository.all().get(0).status());
     }
 }

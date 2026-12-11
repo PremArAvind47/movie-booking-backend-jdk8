@@ -42,7 +42,7 @@ A frontend is planned next; it will talk only to the gateway.
 | `api-gateway` | 8080 | the only front door; adds the request id; routes `/api/v1/movies/**`, `/api/v1/bookings/**`, `/api/v1/auth/**`, `/api/v1/ai/**`; checks the login token for bookings and AI |
 | `movie-service` | 8081 | movies, free seats, reserve / release seats |
 | `booking-service` | 8082 | creates bookings: calls movie-service and payment-service with OpenFeign |
-| `payment-service` | 8083 | approves or declines a payment (hardcoded rule) |
+| `payment-service` | 8083 | takes a payment (amount in paise): state machine, idempotency, limits, double-entry ledger, audit trail. Needs a SERVICE token. See [SECURITY.md](SECURITY.md) |
 | `auth-service` | 8085 | login: `POST /api/v1/auth/login` gives a signed token (JWT). Demo users: `user`/`user123` and `ravi`/`ravi123` (USER), `admin`/`admin123` (ADMIN) |
 | `ai-service` | 8086 | the AI: plain chat, structured answers, embeddings, RAG (`ask`), memory (`chat`), tools and agent, picture reading, streaming, a quiz (`evaluate`). Everything under `/api/v1/ai/`; login needed. Needs Ollama (see below) |
 | `notification-service` | 8084 | reads "booking confirmed" messages from Kafka and "sends" the notification (a log line). Has no API, nobody calls it |
@@ -61,7 +61,7 @@ A frontend is planned next; it will talk only to the gateway.
 6. if `CONFIRMED`: put a `BOOKING_CONFIRMED` message in Kafka (fire and forget). notification-service reads it later. If Kafka is down, the booking still works (the message is lost and logged)
 
 Hardcoded rules to play with: Avengers 250, Batman 200, Dune 300 rupees per seat. Free seats: 42, 7, 120.
-A payment above 1000 rupees is declined (for example 5 seats of Dune = 1500).
+A payment above 1000 rupees (100000 paise) is declined (for example 5 seats of Dune = 1500), and so are more than 10 new payments of one customer in a minute.
 
 ## Run it
 
@@ -71,7 +71,7 @@ cd microservices
 docker compose up --build
 ```
 The gateway is at http://localhost:8080 (set `GATEWAY_PORT=9090` first if port 8080 is used by the AI app).
-Eureka dashboard: http://localhost:8761.
+Eureka dashboard: http://localhost:8761 (login `eureka` / `dev-only-eureka-password`). Config Server login: `config` / `dev-only-config-password`.
 
 **Without Docker for the apps** (needs Java 21 and Maven; on Windows use Git Bash for the scripts).
 Kafka itself still runs in Docker; start it first (about 20 seconds) in its own folder:
@@ -110,7 +110,7 @@ The role for the tools (who may read customer details) now comes from the token 
 1. **Payment declined, seats come back.** Book 5 seats of Dune (`"movieId":3,"seats":5`): HTTP 402. Check `GET /api/v1/movies/3`: still 120 free seats.
 2. **A service dies.** Stop payment-service (`docker compose stop payment-service`). Book: HTTP 503 `PAYMENT_SERVICE_UNAVAILABLE`, and the seats are released. After a few failures the **circuit opens** and answers fail in about 25 ms (no waiting). Start it again: bookings work again by themselves.
 3. **Gateway when a service is gone.** Stop movie-service and call `GET /api/v1/movies`: HTTP 503 in the standard error format.
-4. **Change a setting without a restart.** Edit `config-repo/booking-service.properties` (`booking.max-seats-per-booking=2`), then `curl -X POST <booking-service>:8082/actuator/refresh` (with Docker the business services are not published; use `docker compose exec booking-service wget -qO- --post-data= http://localhost:8082/actuator/refresh`). Booking 3 seats now gives `TOO_MANY_SEATS`.
+4. **Change a setting without a restart.** Edit `config-repo/booking-service.properties` (`booking.max-seats-per-booking=2`), then call `POST <booking-service>:8082/actuator/refresh` with an ADMIN token (`-H "Authorization: Bearer <token>"`; since step 26 the refresh needs a login). Booking 3 seats now gives `TOO_MANY_SEATS`.
 5. **Follow one request through all services.** `curl -H "X-Request-Id: my-test-1" ...` then search the logs: `docker compose logs | grep my-test-1` shows the same id in gateway, booking, movie and payment.
 6. **Internal APIs are hidden.** `GET /api/v1/reservations/x` and `POST /api/v1/payments` at the gateway: 404 `ROUTE_NOT_FOUND`.
 7. **See the messages.** Book once, then look at `logs-local/notification-service.log` (or `docker compose logs notification-service`): `NOTIFICATION to customer: booking ... confirmed`, with the same request id as the booking. The message comes out of Kafka, not from a direct call.
@@ -141,7 +141,8 @@ The role for the tools (who may read customer details) now comes from the token 
 | Login, token check, roles | `auth-service` (`SecurityConfig`, `TokenService`), `api-gateway/SecurityConfig` (checks the token), `booking-service/SecurityConfig` and `ai-service/SecurityConfig` (check it again + roles) |
 | AI behind the same door (token, one error format, request id, 503/504 when Ollama is down) | `ai-service`: `SecurityConfig`, `AiExceptionHandler`, `InputGuard` (ApiException), the shared `RequestIdFilter`; gateway route `ai` with a 400 s timeout and no retry |
 | Who booked: customer id in the booking and in the Kafka message | `BookingController` reads the token, `BookingService.book(request, customerId)`, `BookingEvent.customerId` |
-| Fast tests of the logic, no network, no broker | `*Test.java` (82 tests) |
+| Bank-style payment: paise, state machine, ledger, audit chain, service login, locked Config Server and Eureka | `payment-service` (`PaymentService`, `Ledger`, `AuditTrail`, `SecurityConfig`), `auth-service/ServiceTokenController`, `booking-service/ServiceTokenProvider`, [SECURITY.md](SECURITY.md), `scripts/security-test.sh` |
+| Fast tests of the logic, no network, no broker | `*Test.java` (109 tests) |
 
 ## Demo settings you must change for production
 
@@ -152,7 +153,8 @@ The role for the tools (who may read customer details) now comes from the token 
 ## What is NOT here (on purpose) and what a real company adds
 
 - **Security, what is done (Block 2 step 24):** login with a signed JWT (HS256, 15 minutes), checked at the gateway AND again in booking-service, roles USER / ADMIN, a USER sees only their own booking, passwords stored as BCrypt hashes, same error JSON for 401/403, no cookies so CSRF is switched off on purpose.
-- **Security, what is NOT done (honest):** the signing secret is one shared string in `config-repo/application.properties` (anyone who knows it can forge a token: I tested that a token made with the dev secret is accepted; a real system uses a key pair, where only the login service holds the private key, or a vault); two demo users in memory (no database, no password rules, no lock after many wrong passwords, no refresh token, no logout/revoke); movie-service, payment-service and the internal calls between services are still open (no token, they rely on 'not reachable from outside'); Config Server, Eureka and Actuator (`/actuator/**`, including `refresh`) are open; no HTTPS; no rate limit on login (needs Redis); `GET /api/v1/movies` is public on purpose.
+- **Security, step 26 (payment):** see [SECURITY.md](SECURITY.md): money in paise, payment state machine, double-entry ledger, hash-chained audit trail, SERVICE tokens for booking-service -> payment-service, passwords on Config Server and Eureka, refresh only for ADMIN.
+- **Security, what is NOT done (honest):** the signing secret is one shared string in `config-repo/application.properties` (anyone who knows it can forge a token: I tested that a token made with the dev secret is accepted; a real system uses a key pair, where only the login service holds the private key, or a vault); two demo users in memory (no database, no password rules, no lock after many wrong passwords, no refresh token, no logout/revoke); movie-service and its internal calls are still open (no token, they rely on 'not reachable from outside'); payment-service, Config Server, Eureka and `refresh` are protected since step 26 (the other Actuator pages health/info/prometheus stay open); no HTTPS; no rate limit on login (needs Redis); `GET /api/v1/movies` is public on purpose.
 - **Databases**: each service gets its own database. Data here is in memory and is lost on restart.
 - **Redis** for caching and rate limiting (Block 2 step 15, Redis part skipped for now).
 - **Kafka, what a real company adds:** the **outbox** pattern (save the booking and the message in ONE database transaction, then send; today a crash right after saving loses the message); a **dead letter topic** (a broken message is only logged and skipped now); a **database** for the "already seen" ids (they are lost on restart); 3 or more brokers with replication (here one broker, one copy); a **schema** for the message (here plain JSON, and the two services keep their own copy of the record); security (no login, no TLS); monitoring of the consumer **lag** (a Grafana panel is not added).

@@ -73,7 +73,7 @@ services:
         MODULE: movie-service
     environment:
       CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_URL: http://discovery-server:8761/eureka
+      EUREKA_URL: http://eureka:${EUREKA_PASSWORD:-dev-only-eureka-password}@discovery-server:8761/eureka
     depends_on:
       config-server:
         condition: service_healthy
@@ -94,7 +94,7 @@ services:
         MODULE: payment-service
     environment:
       CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_URL: http://discovery-server:8761/eureka
+      EUREKA_URL: http://eureka:${EUREKA_PASSWORD:-dev-only-eureka-password}@discovery-server:8761/eureka
     depends_on:
       config-server:
         condition: service_healthy
@@ -115,7 +115,7 @@ services:
         MODULE: notification-service
     environment:
       CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_URL: http://discovery-server:8761/eureka
+      EUREKA_URL: http://eureka:${EUREKA_PASSWORD:-dev-only-eureka-password}@discovery-server:8761/eureka
       KAFKA_URL: kafka:19092
     depends_on:
       config-server:
@@ -139,7 +139,7 @@ services:
         MODULE: auth-service
     environment:
       CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_URL: http://discovery-server:8761/eureka
+      EUREKA_URL: http://eureka:${EUREKA_PASSWORD:-dev-only-eureka-password}@discovery-server:8761/eureka
       # JWT_SECRET: set a real secret for every service that checks tokens (auth-service, booking-service, api-gateway)
     depends_on:
       config-server:
@@ -161,7 +161,7 @@ services:
         MODULE: ai-service
     environment:
       CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_URL: http://discovery-server:8761/eureka
+      EUREKA_URL: http://eureka:${EUREKA_PASSWORD:-dev-only-eureka-password}@discovery-server:8761/eureka
       # Ollama runs on your computer (not in Docker): the container reaches it as host.docker.internal
       OLLAMA_URL: http://host.docker.internal:11434
       # JWT_SECRET: same real secret as auth-service, booking-service and api-gateway
@@ -187,7 +187,7 @@ services:
         MODULE: booking-service
     environment:
       CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_URL: http://discovery-server:8761/eureka
+      EUREKA_URL: http://eureka:${EUREKA_PASSWORD:-dev-only-eureka-password}@discovery-server:8761/eureka
       KAFKA_URL: kafka:19092
     depends_on:
       config-server:
@@ -215,7 +215,7 @@ services:
         MODULE: api-gateway
     environment:
       CONFIG_SERVER_URL: http://config-server:8888
-      EUREKA_URL: http://discovery-server:8761/eureka
+      EUREKA_URL: http://eureka:${EUREKA_PASSWORD:-dev-only-eureka-password}@discovery-server:8761/eureka
     ports:
       - "${GATEWAY_PORT:-8080}:8080"
     depends_on:

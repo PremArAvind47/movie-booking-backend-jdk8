@@ -42,6 +42,8 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
+                        // the secret in the body is the proof; the gateway has no route to /internal/**
+                        .requestMatchers(HttpMethod.POST, "/internal/v1/service-token").permitAll()
                         .requestMatchers("/actuator/**").permitAll()
                         .anyRequest().denyAll())
                 .exceptionHandling(Customizer.withDefaults());

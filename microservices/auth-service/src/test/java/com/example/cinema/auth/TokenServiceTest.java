@@ -25,7 +25,7 @@ class TokenServiceTest {
 
     private TokenService tokenService(String secret, long ttlMinutes) {
         var key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
-        return new TokenService(new NimbusJwtEncoder(new ImmutableSecret<>(key)), ttlMinutes);
+        return new TokenService(new NimbusJwtEncoder(new ImmutableSecret<>(key)), ttlMinutes, 5);
     }
 
     private NimbusJwtDecoder decoder(String secret) {
@@ -82,5 +82,16 @@ class TokenServiceTest {
 
         JwtException e = assertThrows(JwtException.class, () -> decoder(SECRET).decode(token));
         assertTrue(e.getMessage().toLowerCase().contains("expired"), e.getMessage());
+    }
+
+    @Test
+    void aServiceTokenHasTheRoleServiceAndAShortLife() {
+        LoginResponse response = tokenService(SECRET, 15).createForService("booking-service");
+
+        Jwt jwt = decoder(SECRET).decode(response.token());
+
+        assertEquals("booking-service", jwt.getSubject());
+        assertEquals(java.util.List.of("SERVICE"), jwt.getClaimAsStringList("roles"));
+        assertEquals(300, response.expiresInSeconds());       // 5 minutes
     }
 }

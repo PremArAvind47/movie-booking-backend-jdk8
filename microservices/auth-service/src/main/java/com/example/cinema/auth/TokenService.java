@@ -23,14 +23,17 @@ public class TokenService {
 
     private final JwtEncoder encoder;
     private final Duration lifetime;
+    private final Duration serviceLifetime;
 
-    public TokenService(JwtEncoder encoder, @Value("${security.jwt.ttl-minutes:15}") long ttlMinutes) {
+    public TokenService(JwtEncoder encoder,
+                        @Value("${security.jwt.ttl-minutes:15}") long ttlMinutes,
+                        @Value("${security.jwt.service-ttl-minutes:5}") long serviceTtlMinutes) {
         this.encoder = encoder;
         this.lifetime = Duration.ofMinutes(ttlMinutes);
+        this.serviceLifetime = Duration.ofMinutes(serviceTtlMinutes);
     }
 
     public LoginResponse create(Authentication authentication) {
-        Instant now = Instant.now();
         // Keep only the roles. Spring Security 7 also adds other authorities (for example FACTOR_PASSWORD =
         // "this user proved the password"): those are not roles and must not go in the token.
         // "ROLE_USER" -> "USER": the services add the ROLE_ prefix again when they read the token
@@ -39,15 +42,25 @@ public class TokenService {
                 .filter(a -> a.startsWith("ROLE_"))
                 .map(a -> a.substring(5))
                 .toList();
+        return sign(authentication.getName(), roles, lifetime);
+    }
+
+    /** A token for a SERVICE (not a person): role SERVICE and a shorter life. */
+    public LoginResponse createForService(String clientId) {
+        return sign(clientId, List.of("SERVICE"), serviceLifetime);
+    }
+
+    private LoginResponse sign(String subject, List<String> roles, Duration life) {
+        Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(ISSUER)
-                .subject(authentication.getName())
+                .subject(subject)
                 .issuedAt(now)
-                .expiresAt(now.plus(lifetime))
+                .expiresAt(now.plus(life))
                 .claim("roles", roles)
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String token = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
-        return new LoginResponse(token, "Bearer", lifetime.toSeconds());
+        return new LoginResponse(token, "Bearer", life.toSeconds());
     }
 }

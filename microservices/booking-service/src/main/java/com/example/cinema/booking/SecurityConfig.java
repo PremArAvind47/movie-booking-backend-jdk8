@@ -55,7 +55,10 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)                 // no cookies, no session: only a token
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
-                        .requestMatchers("/actuator/**", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
+                        .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus",
+                                "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
+                        // the other actuator pages (refresh) change settings: ADMIN only
+                        .requestMatchers("/actuator/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/bookings").hasRole("ADMIN")
                         .requestMatchers("/api/v1/bookings/**").hasAnyRole("USER", "ADMIN")
                         .anyRequest().denyAll())

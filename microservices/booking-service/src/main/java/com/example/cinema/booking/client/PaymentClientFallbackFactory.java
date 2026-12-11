@@ -8,7 +8,7 @@ public class PaymentClientFallbackFactory implements FallbackFactory<PaymentClie
 
     @Override
     public PaymentClient create(Throwable cause) {
-        return (request, requestId) -> {
+        return (request, requestId, authorization) -> {
             throw Failures.translate(cause, "payment-service", "PAYMENT_SERVICE_UNAVAILABLE");
         };
     }

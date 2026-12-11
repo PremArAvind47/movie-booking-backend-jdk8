@@ -10,5 +10,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 public interface PaymentClient {
 
     @PostMapping("/api/v1/payments")
-    PaymentResult pay(@RequestBody PaymentRequest request, @RequestHeader("X-Request-Id") String requestId);
+    PaymentResult pay(@RequestBody PaymentRequest request, @RequestHeader("X-Request-Id") String requestId,
+                      @RequestHeader("Authorization") String authorization);
 }

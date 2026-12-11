@@ -6,6 +6,7 @@ import com.example.cinema.booking.client.PaymentClient;
 import com.example.cinema.booking.client.PaymentRequest;
 import com.example.cinema.booking.client.PaymentResult;
 import com.example.cinema.booking.client.ReserveRequest;
+import com.example.cinema.booking.client.ServiceTokenProvider;
 import com.example.cinema.booking.events.BookingEventPublisher;
 import com.example.cinema.platform.ApiException;
 import com.example.cinema.platform.RequestIdFilter;
@@ -26,7 +27,7 @@ import java.util.UUID;
  *
  *   1. get the movie (price)            nothing to undo yet
  *   2. reserve the seats                undo = release the seats
- *   3. charge the payment               if declined or not available: release the seats (compensation)
+ *   3. charge the payment               (with our own SERVICE token) if declined or not available: release the seats (compensation)
  *   4. save the booking as CONFIRMED
  *   (the customer id comes from the login token and is saved in the booking and in the message)
  *   5. tell the others through Kafka (fire and forget, never fails the booking)
@@ -35,17 +36,20 @@ import java.util.UUID;
 public class BookingService {
 
     private static final Logger log = LoggerFactory.getLogger(BookingService.class);
+    private static final long PAISE_PER_RUPEE = 100;
 
     private final MovieClient movieClient;
     private final PaymentClient paymentClient;
+    private final ServiceTokenProvider serviceTokens;
     private final BookingRepository repository;
     private final BookingRules rules;
     private final BookingEventPublisher events;
 
-    public BookingService(MovieClient movieClient, PaymentClient paymentClient,
+    public BookingService(MovieClient movieClient, PaymentClient paymentClient, ServiceTokenProvider serviceTokens,
                           BookingRepository repository, BookingRules rules, BookingEventPublisher events) {
         this.movieClient = movieClient;
         this.paymentClient = paymentClient;
+        this.serviceTokens = serviceTokens;
         this.repository = repository;
         this.rules = rules;
         this.events = events;
@@ -74,7 +78,10 @@ public class BookingService {
         // 3. charge the payment
         PaymentResult payment;
         try {
-            payment = paymentClient.pay(new PaymentRequest(bookingId, amount), requestId);
+            // money goes in paise (1 rupee = 100 paise): whole numbers, never decimals
+            long amountMinor = Math.multiplyExact((long) amount, PAISE_PER_RUPEE);
+            payment = paymentClient.pay(new PaymentRequest(bookingId, customerId, amountMinor, "INR"), requestId,
+                    serviceTokens.bearer());
         } catch (ApiException e) {
             fail(booking, BookingStatus.FAILED, e.getCode(), requestId);
             throw e;
